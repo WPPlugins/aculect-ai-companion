@@ -1,0 +1,131 @@
+.aculect-ai-companion-oauth-page {
+	min-height: 100vh;
+	margin: 0;
+	display: grid;
+	place-items: center;
+	background: #f6f7f7;
+	color: #1d2327;
+	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.aculect-ai-companion-oauth-page--admin {
+	min-height: calc(100vh - 120px);
+	margin: 20px 20px 0 0;
+}
+
+.aculect-ai-companion-oauth-card {
+	width: min(720px, calc(100vw - 32px));
+	padding: 40px;
+	border: 1px solid #dcdcde;
+	border-radius: 18px;
+	background: #fff;
+	box-shadow: 0 24px 70px rgba(0, 0, 0, 0.1);
+}
+
+.aculect-ai-companion-oauth-brand {
+	width: fit-content;
+	margin-bottom: 20px;
+	padding: 6px 10px;
+	border-radius: 999px;
+	background: #1e1e1e;
+	color: #fff;
+	font-size: 13px;
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+
+.aculect-ai-companion-oauth-title {
+	margin: 0 0 12px;
+	font-size: clamp(30px, 5vw, 48px);
+	line-height: 1.05;
+}
+
+.aculect-ai-companion-oauth-copy {
+	margin: 0 0 28px;
+	color: #50575e;
+	font-size: 17px;
+	line-height: 1.6;
+}
+
+.aculect-ai-companion-oauth-details {
+	margin: 0 0 32px;
+	border: 1px solid #dcdcde;
+	border-radius: 12px;
+	overflow: hidden;
+}
+
+.aculect-ai-companion-oauth-detail {
+	display: grid;
+	grid-template-columns: 170px 1fr;
+	gap: 20px;
+	padding: 16px 18px;
+	border-bottom: 1px solid #eee;
+}
+
+.aculect-ai-companion-oauth-detail:last-child {
+	border-bottom: 0;
+}
+
+.aculect-ai-companion-oauth-detail dt {
+	color: #50575e;
+	font-weight: 700;
+}
+
+.aculect-ai-companion-oauth-detail dd {
+	margin: 0;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.aculect-ai-companion-oauth-detail code {
+	padding: 2px 5px;
+	border-radius: 4px;
+	background: #f0f0f1;
+}
+
+.aculect-ai-companion-oauth-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 12px;
+}
+
+.aculect-ai-companion-oauth-button {
+	min-height: 44px;
+	padding: 0 20px;
+	border: 1px solid #2271b1;
+	border-radius: 8px;
+	cursor: pointer;
+	font-size: 15px;
+	font-weight: 700;
+}
+
+.aculect-ai-companion-oauth-button--primary {
+	background: #2271b1;
+	color: #fff;
+}
+
+.aculect-ai-companion-oauth-button--secondary {
+	background: #fff;
+	color: #2271b1;
+}
+
+@media (max-width: 640px) {
+
+	.aculect-ai-companion-oauth-card {
+		padding: 28px 22px;
+	}
+
+	.aculect-ai-companion-oauth-detail {
+		grid-template-columns: 1fr;
+		gap: 6px;
+	}
+
+	.aculect-ai-companion-oauth-actions {
+		flex-direction: column-reverse;
+	}
+
+	.aculect-ai-companion-oauth-button {
+		width: 100%;
+	}
+}
