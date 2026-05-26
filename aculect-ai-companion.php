@@ -3,7 +3,7 @@
  * Plugin Name: Aculect AI Companion
  * Plugin URI: https://aculect.com
  * Description: Connect WordPress with AI. Aculect AI Companion helps you manage content, comments, media, and more with your AI assistant.
- * Version: 0.3.0
+ * Version: 0.4.0
  * Requires at least: 6.5
  * Requires PHP: 8.2
  * Author: Mehul Gohil
@@ -24,7 +24,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'ACULECT_AI_COMPANION_VERSION', '0.3.0' );
+define( 'ACULECT_AI_COMPANION_VERSION', '0.4.0' );
 define( 'ACULECT_AI_COMPANION_PLUGIN_FILE', __FILE__ );
 define( 'ACULECT_AI_COMPANION_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ACULECT_AI_COMPANION_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -51,6 +51,8 @@ if ( file_exists( $aculect_ai_companion_autoload ) ) {
 		}
 	);
 }
+
+require_once ACULECT_AI_COMPANION_PLUGIN_DIR . 'src/functions.php';
 
 register_activation_hook( __FILE__, array( Plugin::class, 'activate' ) );
 register_deactivation_hook( __FILE__, array( Plugin::class, 'deactivate' ) );

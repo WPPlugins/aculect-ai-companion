@@ -8,10 +8,14 @@ use Aculect\AICompanion\Activity\ActivityRepository;
 use Aculect\AICompanion\Connectors\Helpers;
 use Aculect\AICompanion\Connectors\MCP\AccessLockdown;
 use Aculect\AICompanion\Connectors\MCP\AbilitiesRegistry;
+use Aculect\AICompanion\Connectors\MCP\ToolSafety;
+use Aculect\AICompanion\Connectors\MCP\WordPressAbilitiesPolicy;
+use Aculect\AICompanion\Connectors\MCP\RoleConnectionEntryPoint;
 use Aculect\AICompanion\Connectors\OAuth\AuthorizationController;
 use Aculect\AICompanion\Connectors\OAuth\Repositories\AccessTokenRepository;
 use Aculect\AICompanion\Connectors\Providers\ChatGPT\Provider as ChatGPTProvider;
 use Aculect\AICompanion\Connectors\Providers\Claude\Provider as ClaudeProvider;
+use Aculect\AICompanion\Connectors\Providers\Codex\Provider as CodexProvider;
 use Aculect\AICompanion\Connectors\Providers\ProviderInterface;
 use Aculect\AICompanion\Diagnostics\ConnectionHealth;
 use Aculect\AICompanion\Diagnostics\LogRepository;
@@ -93,20 +97,32 @@ final class SettingsPage {
 			self::ASSET_HANDLE,
 			'aculectAICompanionSettingsData',
 			array(
-				'version'          => ACULECT_AI_COMPANION_VERSION,
-				'brandIconUrl'     => esc_url_raw( ACULECT_AI_COMPANION_PLUGIN_URL . 'assets/images/aculect-icon-light.svg' ),
-				'isConnected'      => ( new AccessTokenRepository() )->has_active_tokens(),
-				'accessPaused'     => AccessLockdown::is_paused(),
-				'mcpUrl'           => Helpers::mcp_resource(),
-				'providers'        => $this->providers(),
-				'sessions'         => ( new AccessTokenRepository() )->list_active_sessions(),
-				'abilities'        => ( new AbilitiesRegistry() )->public_definitions(),
-				'enabledAbilities' => ( new AbilitiesRegistry() )->enabled_ids(),
-				'status'           => $this->status(),
-				'activity'         => $this->activity_payload(),
-				'diagnostics'      => $this->diagnostics(),
-				'connectionHealth' => ( new ConnectionHealth() )->last_result(),
-				'actions'          => array(
+				'version'                  => ACULECT_AI_COMPANION_VERSION,
+				'brandIconUrl'             => esc_url_raw( ACULECT_AI_COMPANION_PLUGIN_URL . 'assets/images/aculect-icon-light.svg' ),
+				'isConnected'              => ( new AccessTokenRepository() )->has_active_tokens(),
+				'accessPaused'             => AccessLockdown::is_paused(),
+				'mcpUrl'                   => Helpers::mcp_resource(),
+				'providers'                => $this->providers(),
+				'sessions'                 => ( new AccessTokenRepository() )->list_active_sessions(),
+				'abilities'                => ( new AbilitiesRegistry() )->public_definitions(),
+				'enabledAbilities'         => ( new AbilitiesRegistry() )->enabled_ids(),
+				'wpAbilities'              => ( new WordPressAbilitiesPolicy() )->public_definitions(),
+				'enabledWpAbilities'       => ( new WordPressAbilitiesPolicy() )->allowed_ids(),
+				'confirmationGroups'       => ( new ToolSafety() )->confirmation_groups(),
+				'confirmationGroupOptions' => ( new ToolSafety() )->available_confirmation_groups(),
+				'status'                   => $this->status(),
+				'activity'                 => $this->activity_payload(),
+				'diagnostics'              => $this->diagnostics(),
+				'roleConnections'          => array(
+					'enabled'      => RoleConnectionEntryPoint::is_enabled(),
+					'allowedRoles' => RoleConnectionEntryPoint::allowed_roles(),
+					'roleOptions'  => RoleConnectionEntryPoint::role_options(),
+					'shortcode'    => '[aculect_ai_companion_connect]',
+					'blockName'    => 'aculect/ai-companion-connect',
+					'functionName' => 'aculect_ai_companion_connection_entry',
+				),
+				'connectionHealth'         => ( new ConnectionHealth() )->last_result(),
+				'actions'                  => array(
 					'adminPostUrl'         => admin_url( 'admin-post.php' ),
 					'saveAbilitiesAction'  => 'aculect_ai_companion_save_abilities',
 					'saveAdvancedAction'   => 'aculect_ai_companion_save_advanced',
@@ -123,7 +139,7 @@ final class SettingsPage {
 					'revokeSessionNonce'   => wp_create_nonce( 'aculect_ai_companion_revoke_session' ),
 					'revokeAllNonce'       => wp_create_nonce( 'aculect_ai_companion_revoke_all_sessions' ),
 				),
-				'changelog'        => $this->load_changelog(),
+				'changelog'                => $this->load_changelog(),
 			)
 		);
 	}
@@ -140,6 +156,22 @@ final class SettingsPage {
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
 
 		( new AbilitiesRegistry() )->save_enabled_ids( $enabled );
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- guard_action() verifies the nonce before this read.
+		$confirmation_groups = isset( $_POST['confirmation_required_groups'] )
+			? array_map( 'sanitize_text_field', (array) wp_unslash( $_POST['confirmation_required_groups'] ) )
+			: array();
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
+
+		( new ToolSafety() )->save_confirmation_groups( $confirmation_groups );
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- guard_action() verifies the nonce before this read.
+		$enabled_wp_abilities = isset( $_POST['enabled_wp_abilities'] )
+			? array_map( 'sanitize_text_field', (array) wp_unslash( $_POST['enabled_wp_abilities'] ) )
+			: array();
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
+
+		( new WordPressAbilitiesPolicy() )->save_allowed_ids( $enabled_wp_abilities );
 
 		wp_safe_redirect(
 			add_query_arg(
@@ -162,6 +194,15 @@ final class SettingsPage {
 		$enabled = isset( $_POST['diagnostic_logging_enabled'] ) && '1' === sanitize_text_field( wp_unslash( (string) $_POST['diagnostic_logging_enabled'] ) );
 
 		LogSettings::set_enabled( $enabled );
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- guard_action() verifies the nonce before this read.
+		$role_connections_enabled = isset( $_POST['role_connections_enabled'] ) && '1' === sanitize_text_field( wp_unslash( (string) $_POST['role_connections_enabled'] ) );
+		$role_connection_roles    = isset( $_POST['role_connection_roles'] )
+			? array_map( 'sanitize_text_field', (array) wp_unslash( $_POST['role_connection_roles'] ) )
+			: array();
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
+
+		RoleConnectionEntryPoint::save( $role_connections_enabled, $role_connection_roles );
 
 		wp_safe_redirect(
 			add_query_arg(
@@ -303,6 +344,7 @@ final class SettingsPage {
 			array(
 				new ClaudeProvider(),
 				new ChatGPTProvider(),
+				new CodexProvider(),
 			)
 		);
 	}

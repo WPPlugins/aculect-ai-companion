@@ -76,6 +76,16 @@ final class ContentController {
 	}
 
 	/**
+	 * Update supported SEO plugin metadata for a content item.
+	 *
+	 * @param array<string, mixed> $data Tool arguments.
+	 * @return array<string, mixed>
+	 */
+	public function update_seo( array $data ): array {
+		return ( new AbilitiesService() )->update_seo( $data );
+	}
+
+	/**
 	 * List available taxonomies.
 	 *
 	 * @return array<string, mixed>
@@ -115,6 +125,16 @@ final class ContentController {
 	}
 
 	/**
+	 * Assign or clear an image for a taxonomy term.
+	 *
+	 * @param array<string, mixed> $data Tool arguments.
+	 * @return array<string, mixed>
+	 */
+	public function set_term_image( array $data ): array {
+		return ( new AbilitiesService() )->set_term_image( $data );
+	}
+
+	/**
 	 * List media attachments.
 	 *
 	 * @param array<string, mixed> $data Tool arguments.
@@ -125,6 +145,16 @@ final class ContentController {
 	}
 
 	/**
+	 * Read a media attachment.
+	 *
+	 * @param array<string, mixed> $data Tool arguments.
+	 * @return array<string, mixed>
+	 */
+	public function get_media( array $data ): array {
+		return ( new AbilitiesService() )->get_media( (int) ( $data['id'] ?? 0 ) );
+	}
+
+	/**
 	 * Upload media from a public URL.
 	 *
 	 * @param array<string, mixed> $data Tool arguments.
@@ -132,6 +162,36 @@ final class ContentController {
 	 */
 	public function upload_media( array $data ): array {
 		return ( new AbilitiesService() )->upload_media( $data );
+	}
+
+	/**
+	 * Update media metadata.
+	 *
+	 * @param array<string, mixed> $data Tool arguments.
+	 * @return array<string, mixed>
+	 */
+	public function update_media( array $data ): array {
+		return ( new AbilitiesService() )->update_media( $data );
+	}
+
+	/**
+	 * Move a media attachment to the trash.
+	 *
+	 * @param array<string, mixed> $data Tool arguments.
+	 * @return array<string, mixed>
+	 */
+	public function delete_media( array $data ): array {
+		return ( new AbilitiesService() )->delete_media( $data );
+	}
+
+	/**
+	 * Rename a media attachment file on disk.
+	 *
+	 * @param array<string, mixed> $data Tool arguments.
+	 * @return array<string, mixed>
+	 */
+	public function rename_media_file( array $data ): array {
+		return ( new AbilitiesService() )->rename_media_file( $data );
 	}
 
 	/**
@@ -175,6 +235,16 @@ final class ContentController {
 	}
 
 	/**
+	 * Bulk update comment moderation status.
+	 *
+	 * @param array<string, mixed> $data Tool arguments.
+	 * @return array<string, mixed>
+	 */
+	public function bulk_update_comments( array $data ): array {
+		return ( new AbilitiesService() )->bulk_update_comments( $data );
+	}
+
+	/**
 	 * Return safe site settings.
 	 *
 	 * @return array<string, mixed>
@@ -190,6 +260,15 @@ final class ContentController {
 	 */
 	public function get_site_info(): array {
 		return ( new AbilitiesService() )->get_site_info();
+	}
+
+	/**
+	 * Return a safe high-level site health summary.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function get_site_health(): array {
+		return ( new AbilitiesService() )->get_site_health();
 	}
 
 	/**
@@ -237,6 +316,28 @@ final class ContentController {
 	 * @return array<string, mixed>
 	 */
 	public function run_wp_ability( array $data ): array {
-		return ( new WordPressAbilitiesBridge() )->run( $data );
+		$bridge = new WordPressAbilitiesBridge();
+		if ( ( new ToolSafety() )->is_dry_run( $data ) ) {
+			$info = $bridge->get_info( $data );
+			if ( isset( $info['error'] ) ) {
+				return $info;
+			}
+
+			return array(
+				'dry_run'               => true,
+				'status'                => 'preview',
+				'action'                => 'wp_abilities.run',
+				'risk_level'            => 'system',
+				'target'                => array(
+					'type' => 'wp_ability',
+					'id'   => sanitize_text_field( (string) ( $data['id'] ?? $data['name'] ?? '' ) ),
+				),
+				'changes'               => array(),
+				'warnings'              => array( 'This WordPress ability is provided by WordPress or another plugin. Aculect can validate the ability metadata but cannot preview the callback result before execution.' ),
+				'confirmation_required' => true,
+			);
+		}
+
+		return $bridge->run( $data );
 	}
 }
