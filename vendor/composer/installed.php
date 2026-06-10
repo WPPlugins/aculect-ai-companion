@@ -1,9 +1,9 @@
 <?php return array(
     'root' => array(
         'name' => 'aculect/ai-companion',
-        'pretty_version' => '0.4.0',
-        'version' => '0.4.0.0',
-        'reference' => 'f147a59ed15c2a968d534f9bb093591af094b6aa',
+        'pretty_version' => '0.5.0',
+        'version' => '0.5.0.0',
+        'reference' => 'd969dc64448a658ab85de5e9b4961d5b1cd33fdf',
         'type' => 'wordpress-plugin',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -11,9 +11,9 @@
     ),
     'versions' => array(
         'aculect/ai-companion' => array(
-            'pretty_version' => '0.4.0',
-            'version' => '0.4.0.0',
-            'reference' => 'f147a59ed15c2a968d534f9bb093591af094b6aa',
+            'pretty_version' => '0.5.0',
+            'version' => '0.5.0.0',
+            'reference' => 'd969dc64448a658ab85de5e9b4961d5b1cd33fdf',
             'type' => 'wordpress-plugin',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),

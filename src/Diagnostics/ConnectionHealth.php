@@ -14,7 +14,8 @@ final class ConnectionHealth {
 
 	public const OPTION_LAST_RESULT = 'aculect_ai_companion_connection_health';
 
-	private const REQUEST_TIMEOUT = 8;
+	private const OPTION_TRANSIENT_PROBE = 'aculect_ai_companion_connection_health_transient_probe';
+	private const REQUEST_TIMEOUT        = 8;
 
 	/**
 	 * Run the connection checks and persist the latest result.
@@ -28,13 +29,17 @@ final class ConnectionHealth {
 			$this->check_protected_resource_metadata(),
 			$this->check_authorization_metadata(),
 			$this->check_mcp_auth_challenge(),
+			$this->check_mcp_tool_manifest(),
 			$this->check_approval_screen_target(),
+			$this->check_transient_persistence(),
+			$this->check_secret_storage(),
 		);
 
 		$result = array(
 			'ranAt'   => gmdate( 'Y-m-d H:i:s' ),
 			'summary' => $this->summary_status( $items ),
 			'items'   => $items,
+			'system'  => $this->system_info(),
 			'details' => array(
 				'connectionUrl'                     => Helpers::mcp_resource(),
 				'protectedResourceMetadataUrl'      => Helpers::protected_resource_metadata_url(),
@@ -68,11 +73,113 @@ final class ConnectionHealth {
 	 * Delete stored diagnostics state.
 	 */
 	public static function delete(): void {
+		$probe = get_option( self::OPTION_TRANSIENT_PROBE, array() );
+		if ( is_array( $probe ) && isset( $probe['key'] ) ) {
+			$key = sanitize_key( (string) $probe['key'] );
+			if ( '' !== $key ) {
+				delete_transient( $key );
+			}
+		}
+
 		delete_option( self::OPTION_LAST_RESULT );
+		delete_option( self::OPTION_TRANSIENT_PROBE );
 	}
 
 	/**
-	 * Verify the connection URL is suitable for external AI tools.
+	 * Verify transients persist between requests.
+	 *
+	 * Confirmation tokens, idempotency replay, and OAuth rate limiting are
+	 * transient-backed; a broken or non-shared object cache silently breaks
+	 * all three, so surface it as a diagnostic instead.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function check_transient_persistence(): array {
+		$probe = get_option( self::OPTION_TRANSIENT_PROBE, array() );
+		if ( is_array( $probe ) && isset( $probe['key'], $probe['value'], $probe['created_at'] ) ) {
+			$key        = sanitize_key( (string) $probe['key'] );
+			$value      = sanitize_text_field( (string) $probe['value'] );
+			$created_at = absint( $probe['created_at'] );
+			$readback   = '' === $key ? false : get_transient( $key );
+
+			delete_option( self::OPTION_TRANSIENT_PROBE );
+			if ( '' !== $key ) {
+				delete_transient( $key );
+			}
+
+			if ( $readback === $value && time() - $created_at <= 10 * MINUTE_IN_SECONDS ) {
+				return $this->item( 'transient_persistence', 'pass', 'Transient storage persisted across diagnostics runs; confirmation tokens and rate limits can survive request boundaries.' );
+			}
+
+			return $this->item(
+				'transient_persistence',
+				'fail',
+				'Transient storage did not persist across diagnostics runs. Confirmation tokens, idempotency replay, and OAuth rate limiting may not work between requests.',
+				'Check the object cache configuration. On multi-server hosting, confirm a shared persistent object cache (Redis or Memcached) is configured.'
+			);
+		}
+
+		$key   = 'aculect_ai_companion_health_probe_' . bin2hex( random_bytes( 6 ) );
+		$value = bin2hex( random_bytes( 10 ) );
+		set_transient( $key, $value, 10 * MINUTE_IN_SECONDS );
+		update_option(
+			self::OPTION_TRANSIENT_PROBE,
+			array(
+				'key'        => $key,
+				'value'      => $value,
+				'created_at' => time(),
+			),
+			false
+		);
+
+		return $this->item(
+			'transient_persistence',
+			'warn',
+			'Transient storage probe was created. Run diagnostics again to verify persistence across request boundaries.',
+			'Run AI Companion diagnostics one more time. A pass on the second run confirms confirmation tokens, idempotency replay, and OAuth rate limiting can persist.'
+		);
+	}
+
+	/**
+	 * Report the at-rest posture of stored OAuth secrets.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function check_secret_storage(): array {
+		$status = \Aculect\AICompanion\Connectors\OAuth\Server\KeyManager::storage_status();
+
+		if ( true !== $status['sodium_available'] ) {
+			return $this->item(
+				'secret_storage',
+				'fail',
+				'The PHP sodium extension is unavailable, so OAuth signing keys cannot be securely encrypted.',
+				'Ask the host to enable the sodium extension (bundled with PHP 7.2+).'
+			);
+		}
+
+		if ( true !== $status['dedicated_constant'] ) {
+			return $this->item(
+				'secret_storage',
+				'fail',
+				'ACULECT_AI_COMPANION_ENCRYPTION_KEY is not configured, so OAuth clients cannot be connected securely.',
+				'Define ACULECT_AI_COMPANION_ENCRYPTION_KEY in wp-config.php with at least 32 random characters, then reconnect AI clients.'
+			);
+		}
+
+		if ( true === $status['plaintext_secret_present'] ) {
+			return $this->item(
+				'secret_storage',
+				'warn',
+				'Legacy plaintext OAuth key material was detected and will be migrated to encrypted storage on the next OAuth key access.',
+				'Run diagnostics again after reconnecting an AI client to confirm encrypted storage.'
+			);
+		}
+
+		return $this->item( 'secret_storage', 'pass', 'OAuth keys are encrypted at rest with the dedicated ACULECT_AI_COMPANION_ENCRYPTION_KEY constant.' );
+	}
+
+	/**
+	 * Validate the public MCP URL scheme.
 	 *
 	 * @return array<string, mixed>
 	 */
@@ -192,6 +299,54 @@ final class ConnectionHealth {
 				'url'        => $url,
 				'httpStatus' => $status,
 			)
+		);
+	}
+
+	/**
+	 * Verify the local MCP tools/list manifest has client-safe tool descriptors.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function check_mcp_tool_manifest(): array {
+		$manifest = new McpToolManifest();
+		$summary  = $manifest->summary_for_current_user();
+		$details  = array_merge(
+			$summary,
+			array(
+				'ability_policy' => $manifest->ability_policy_context(),
+			)
+		);
+
+		if ( 0 === (int) ( $summary['tool_count'] ?? 0 ) ) {
+			return $this->item(
+				'mcp_tool_manifest',
+				'fail',
+				'MCP tools/list did not expose any tools for the current WordPress user.',
+				'Check ability settings and role-specific tool access before reconnecting the assistant.',
+				$details
+			);
+		}
+
+		if ( array() !== ( $summary['duplicate_tool_names'] ?? array() ) || array() !== ( $summary['invalid_tool_names'] ?? array() ) ) {
+			return $this->item(
+				'mcp_tool_manifest',
+				'fail',
+				'MCP tools/list contains tool names that may be rejected by strict clients.',
+				'Export the MCP tool manifest and check duplicate_tool_names or invalid_tool_names.',
+				$details
+			);
+		}
+
+		return $this->item(
+			'mcp_tool_manifest',
+			'pass',
+			sprintf(
+				/* translators: %d: MCP tool count. */
+				'MCP tools/list exposes %d tools with Claude-safe names.',
+				(int) $summary['tool_count']
+			),
+			'If Claude reports fewer tools after a plugin update, remove and re-add the Claude custom connector, then compare an exported MCP tool manifest.',
+			$details
 		);
 	}
 
@@ -391,6 +546,7 @@ final class ConnectionHealth {
 					)
 				)
 			),
+			'system'  => $this->sanitize_details( is_array( $result['system'] ?? null ) ? $result['system'] : array() ),
 			'details' => $this->sanitize_details( is_array( $result['details'] ?? null ) ? $result['details'] : array() ),
 		);
 	}
@@ -405,11 +561,31 @@ final class ConnectionHealth {
 			'ranAt'   => '',
 			'summary' => '',
 			'items'   => array(),
+			'system'  => $this->system_info(),
 			'details' => array(
 				'connectionUrl'                  => Helpers::mcp_resource(),
 				'protectedResourceMetadataUrl'   => Helpers::protected_resource_metadata_url(),
 				'authorizationServerMetadataUrl' => Helpers::authorization_metadata_url(),
 			),
+		);
+	}
+
+	/**
+	 * Return support-safe system details for the diagnostics screen.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function system_info(): array {
+		return $this->sanitize_details(
+			array(
+				'site_url'          => home_url( '/' ),
+				'rest_url'          => rest_url(),
+				'connection_url'    => Helpers::mcp_resource(),
+				'wordpress_version' => get_bloginfo( 'version' ),
+				'php_version'       => PHP_VERSION,
+				'environment_type'  => function_exists( 'wp_get_environment_type' ) ? wp_get_environment_type() : 'production',
+				'debug_mode'        => defined( 'WP_DEBUG' ) && WP_DEBUG ? 'enabled' : 'disabled',
+			)
 		);
 	}
 

@@ -4,15 +4,17 @@ declare(strict_types=1);
 
 namespace Aculect\AICompanion\Connectors\OAuth\Repositories;
 
+use Aculect\AICompanion\Connectors\OAuth\ConnectionAccessLevel;
 use Aculect\AICompanion\Connectors\OAuth\Database\Installer;
 use Aculect\AICompanion\Connectors\OAuth\Entities\AccessTokenEntity;
 use Aculect\AICompanion\Connectors\OAuth\RequestContext;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
+use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 
 /**
- * Persists OAuth access tokens and active connector session state.
+ * Persists OAuth access tokens and connector session state.
  *
  * Access tokens are stored by SHA-256 hash only. Reads intentionally bypass
  * object cache because MCP authorization and revocation decisions must reflect
@@ -23,6 +25,18 @@ final class AccessTokenRepository implements AccessTokenRepositoryInterface {
 	// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- OAuth token repositories use dedicated custom tables and must read/write fresh token state.
 
 	private const DEFAULT_TOUCH_INTERVAL_SECONDS = 300;
+	private const DEFAULT_PRUNE_BATCH_SIZE       = 500;
+
+	/**
+	 * Request-local access level state captured during refresh-token rotation.
+	 *
+	 * League revokes the old access token before persisting the replacement. This
+	 * map lets the new access-token row inherit the admin-managed access setting
+	 * without expanding the public OAuth token payload.
+	 *
+	 * @var array<string, string>
+	 */
+	private static array $pending_access_level_transfers = array();
 
 	/**
 	 * Create an access token entity for league/oauth2-server.
@@ -30,6 +44,7 @@ final class AccessTokenRepository implements AccessTokenRepositoryInterface {
 	 * @param ClientEntityInterface $clientEntity   OAuth client.
 	 * @param array                 $scopes         Granted scope entities.
 	 * @param string|null           $userIdentifier WordPress user ID, when user-bound.
+	 * @phpstan-param list<ScopeEntityInterface> $scopes
 	 * @return AccessTokenEntityInterface
 	 */
 	public function getNewToken(
@@ -65,18 +80,28 @@ final class AccessTokenRepository implements AccessTokenRepositoryInterface {
 			$scopes[] = $scope->getIdentifier();
 		}
 
+		$resource                 = RequestContext::resource();
+		$access_level             = $this->consume_pending_access_level_transfer(
+			(string) $accessTokenEntity->getClient()->getIdentifier(),
+			$accessTokenEntity->getUserIdentifier(),
+			$resource
+		);
+		$write_permission_enabled = ConnectionAccessLevel::allows_direct_write( $access_level ) ? 1 : 0;
+
 		$wpdb->insert(
 			$table,
 			array(
-				'token_hash' => $this->hash_identifier( $accessTokenEntity->getIdentifier() ),
-				'client_id'  => $accessTokenEntity->getClient()->getIdentifier(),
-				'user_id'    => null !== $accessTokenEntity->getUserIdentifier() ? (int) $accessTokenEntity->getUserIdentifier() : null,
-				'scopes'     => wp_json_encode( $scopes ),
-				'resource'   => RequestContext::resource(),
-				'revoked'    => 0,
-				'expires_at' => $accessTokenEntity->getExpiryDateTime()->format( 'Y-m-d H:i:s' ),
+				'token_hash'               => $this->hash_identifier( $accessTokenEntity->getIdentifier() ),
+				'client_id'                => $accessTokenEntity->getClient()->getIdentifier(),
+				'user_id'                  => null !== $accessTokenEntity->getUserIdentifier() ? (int) $accessTokenEntity->getUserIdentifier() : null,
+				'scopes'                   => wp_json_encode( $scopes ),
+				'resource'                 => $resource,
+				'revoked'                  => 0,
+				'write_permission_enabled' => $write_permission_enabled,
+				'access_level'             => $access_level,
+				'expires_at'               => $accessTokenEntity->getExpiryDateTime()->format( 'Y-m-d H:i:s' ),
 			),
-			array( '%s', '%s', '%d', '%s', '%s', '%d', '%s' )
+			array( '%s', '%s', '%d', '%s', '%s', '%d', '%d', '%s', '%s' )
 		);
 	}
 
@@ -89,6 +114,7 @@ final class AccessTokenRepository implements AccessTokenRepositoryInterface {
 		global $wpdb;
 
 		$table = Installer::table_names()['access_tokens'];
+		$this->capture_access_level_transfer( $tokenId );
 		$wpdb->update( $table, array( 'revoked' => 1 ), array( 'token_hash' => $this->hash_identifier( $tokenId ) ), array( '%d' ), array( '%s' ) );
 		( new RefreshTokenRepository() )->revoke_by_access_token_id( $tokenId );
 	}
@@ -151,38 +177,184 @@ final class AccessTokenRepository implements AccessTokenRepositoryInterface {
 		$scopes = json_decode( (string) ( $row['scopes'] ?? '[]' ), true );
 
 		return array(
-			'token_id'    => $token_id,
-			'user_id'     => (int) ( $row['user_id'] ?? 0 ),
-			'client_id'   => (string) ( $row['client_id'] ?? '' ),
-			'client_name' => (string) ( $row['client_name'] ?? '' ),
-			'provider'    => (string) ( $row['provider'] ?? 'mcp' ),
-			'scopes'      => is_array( $scopes ) ? array_values( array_map( 'strval', $scopes ) ) : array(),
-			'resource'    => (string) ( $row['resource'] ?? '' ),
-			'expires_at'  => (string) ( $row['expires_at'] ?? '' ),
+			'token_id'                 => $token_id,
+			'user_id'                  => (int) ( $row['user_id'] ?? 0 ),
+			'client_id'                => (string) ( $row['client_id'] ?? '' ),
+			'client_name'              => (string) ( $row['client_name'] ?? '' ),
+			'provider'                 => (string) ( $row['provider'] ?? 'mcp' ),
+			'scopes'                   => is_array( $scopes ) ? array_values( array_map( 'strval', $scopes ) ) : array(),
+			'resource'                 => (string) ( $row['resource'] ?? '' ),
+			'expires_at'               => (string) ( $row['expires_at'] ?? '' ),
+			'access_level'             => $this->access_level_from_row( $row ),
+			'write_permission_enabled' => '1' === (string) ( $row['write_permission_enabled'] ?? '0' ),
 		);
 	}
 
 	/**
-	 * List active connector sessions for the admin settings screen.
+	 * List refreshable connector sessions for the admin settings screen.
 	 *
 	 * @return array<int, array<string, mixed>>
 	 */
 	public function list_active_sessions(): array {
+		return $this->list_sessions_by_revoked_state( false );
+	}
+
+	/**
+	 * List revoked connector sessions for the admin settings screen.
+	 *
+	 * @return array<int, array<string, mixed>>
+	 */
+	public function list_revoked_sessions(): array {
+		return $this->list_sessions_by_revoked_state( true );
+	}
+
+	/**
+	 * List connector sessions for one token lifecycle state.
+	 *
+	 * @param bool $revoked Whether to list revoked sessions.
+	 * @return array<int, array<string, mixed>>
+	 */
+	private function list_sessions_by_revoked_state( bool $revoked ): array {
+		global $wpdb;
+
+		$tables = Installer::table_names();
+		if ( $revoked ) {
+			$rows = $wpdb->get_results(
+				$wpdb->prepare(
+					'SELECT access_tokens.id, access_tokens.client_id, access_tokens.user_id, access_tokens.scopes,
+                    access_tokens.resource, access_tokens.expires_at, access_tokens.created_at, access_tokens.last_used_at,
+                    access_tokens.write_permission_enabled, access_tokens.access_level, clients.client_name, clients.provider
+                FROM %i access_tokens
+                LEFT JOIN %i clients ON clients.client_id = access_tokens.client_id
+                WHERE access_tokens.revoked = 1
+                ORDER BY access_tokens.created_at DESC
+                LIMIT 100',
+					$tables['access_tokens'],
+					$tables['clients']
+				),
+				ARRAY_A
+			);
+		} else {
+			$rows = $wpdb->get_results(
+				$wpdb->prepare(
+					'SELECT access_tokens.id, access_tokens.client_id, access_tokens.user_id, access_tokens.scopes,
+                    access_tokens.resource, access_tokens.expires_at AS access_token_expires_at,
+                    active_refresh.expires_at AS connection_expires_at, access_tokens.created_at,
+                    access_tokens.last_used_at, access_tokens.write_permission_enabled, access_tokens.access_level, clients.client_name, clients.provider
+                FROM %i access_tokens
+                INNER JOIN (
+                    SELECT access_token_hash, MAX(expires_at) AS expires_at
+                    FROM %i
+                    WHERE revoked = 0 AND expires_at >= %s
+                    GROUP BY access_token_hash
+                ) active_refresh ON active_refresh.access_token_hash = access_tokens.token_hash
+                LEFT JOIN %i clients ON clients.client_id = access_tokens.client_id
+                WHERE access_tokens.revoked = 0
+                ORDER BY active_refresh.expires_at DESC, access_tokens.created_at DESC
+                LIMIT 100',
+					$tables['access_tokens'],
+					$tables['refresh_tokens'],
+					gmdate( 'Y-m-d H:i:s' ),
+					$tables['clients']
+				),
+				ARRAY_A
+			);
+		}
+
+		if ( ! is_array( $rows ) ) {
+			return array();
+		}
+
+		return array_map(
+			function ( array $row ) use ( $revoked ): array {
+				$scopes     = json_decode( (string) ( $row['scopes'] ?? '[]' ), true );
+				$user_id    = (int) ( $row['user_id'] ?? 0 );
+				$user       = get_user_by( 'id', $user_id );
+				$user_roles = array();
+
+				if ( $user ) {
+					$role_definitions = wp_roles()->roles;
+					foreach ( (array) $user->roles as $role ) {
+						$user_roles[] = isset( $role_definitions[ $role ]['name'] )
+							? translate_user_role( $role_definitions[ $role ]['name'] )
+							: (string) $role;
+					}
+				}
+
+				return array(
+					'id'                       => (int) $row['id'],
+					'client_id'                => (string) ( $row['client_id'] ?? '' ),
+					'client_name'              => (string) ( $row['client_name'] ?? 'MCP Client' ),
+					'provider'                 => (string) ( $row['provider'] ?? 'mcp' ),
+					'user_id'                  => $user_id,
+					'user'                     => $user ? $user->display_name : __( 'Unknown user', 'aculect-ai-companion' ),
+					'user_roles'               => array_values( array_unique( $user_roles ) ),
+					'scopes'                   => is_array( $scopes ) ? array_values( array_map( 'strval', $scopes ) ) : array(),
+					'resource'                 => (string) ( $row['resource'] ?? '' ),
+					'status'                   => $revoked ? 'revoked' : 'active',
+					'created_at'               => (string) ( $row['created_at'] ?? '' ),
+					'last_used_at'             => (string) ( $row['last_used_at'] ?? '' ),
+					'expires_at'               => (string) ( $row['connection_expires_at'] ?? $row['expires_at'] ?? '' ),
+					'access_level'             => $this->access_level_from_row( $row ),
+					'write_permission_enabled' => '1' === (string) ( $row['write_permission_enabled'] ?? '0' ),
+				);
+			},
+			$rows
+		);
+	}
+
+	/**
+	 * Determine whether at least one refreshable session is active.
+	 */
+	public function has_active_tokens(): bool {
+		return $this->active_token_count() > 0;
+	}
+
+	/**
+	 * Count active connections that can still refresh access.
+	 */
+	public function active_token_count(): int {
+		global $wpdb;
+
+		$tables = Installer::table_names();
+		$count  = $wpdb->get_var(
+			$wpdb->prepare(
+				'SELECT COUNT(DISTINCT access_tokens.id)
+				FROM %i access_tokens
+				INNER JOIN %i refresh_tokens ON refresh_tokens.access_token_hash = access_tokens.token_hash
+				WHERE access_tokens.revoked = 0
+				AND refresh_tokens.revoked = 0
+				AND refresh_tokens.expires_at >= %s',
+				$tables['access_tokens'],
+				$tables['refresh_tokens'],
+				gmdate( 'Y-m-d H:i:s' )
+			)
+		);
+
+		return (int) $count;
+	}
+
+	/**
+	 * Return active session counts grouped by WordPress user ID.
+	 *
+	 * @return array<int, int>
+	 */
+	public function active_session_counts_by_user(): array {
 		global $wpdb;
 
 		$tables = Installer::table_names();
 		$rows   = $wpdb->get_results(
 			$wpdb->prepare(
-				'SELECT access_tokens.id, access_tokens.client_id, access_tokens.user_id, access_tokens.scopes,
-                    access_tokens.resource, access_tokens.expires_at, access_tokens.created_at, access_tokens.last_used_at,
-                    clients.client_name, clients.provider
-                FROM %i access_tokens
-                LEFT JOIN %i clients ON clients.client_id = access_tokens.client_id
-                WHERE access_tokens.revoked = 0 AND access_tokens.expires_at >= %s
-                ORDER BY access_tokens.created_at DESC
-                LIMIT 100',
+				'SELECT access_tokens.user_id, COUNT(DISTINCT access_tokens.id) AS active_count
+				FROM %i access_tokens
+				INNER JOIN %i refresh_tokens ON refresh_tokens.access_token_hash = access_tokens.token_hash
+				WHERE access_tokens.revoked = 0
+				AND refresh_tokens.revoked = 0
+				AND refresh_tokens.expires_at >= %s
+				AND access_tokens.user_id IS NOT NULL
+				GROUP BY access_tokens.user_id',
 				$tables['access_tokens'],
-				$tables['clients'],
+				$tables['refresh_tokens'],
 				gmdate( 'Y-m-d H:i:s' )
 			),
 			ARRAY_A
@@ -192,44 +364,15 @@ final class AccessTokenRepository implements AccessTokenRepositoryInterface {
 			return array();
 		}
 
-		return array_map(
-			static function ( array $row ): array {
-				$scopes = json_decode( (string) ( $row['scopes'] ?? '[]' ), true );
-				$user   = get_user_by( 'id', (int) ( $row['user_id'] ?? 0 ) );
+		$counts = array();
+		foreach ( $rows as $row ) {
+			$user_id = absint( $row['user_id'] ?? 0 );
+			if ( $user_id > 0 ) {
+				$counts[ $user_id ] = absint( $row['active_count'] ?? 0 );
+			}
+		}
 
-				return array(
-					'id'           => (int) $row['id'],
-					'client_id'    => (string) ( $row['client_id'] ?? '' ),
-					'client_name'  => (string) ( $row['client_name'] ?? 'MCP Client' ),
-					'provider'     => (string) ( $row['provider'] ?? 'mcp' ),
-					'user'         => $user ? $user->display_name : __( 'Unknown user', 'aculect-ai-companion' ),
-					'scopes'       => is_array( $scopes ) ? array_values( array_map( 'strval', $scopes ) ) : array(),
-					'resource'     => (string) ( $row['resource'] ?? '' ),
-					'created_at'   => (string) ( $row['created_at'] ?? '' ),
-					'last_used_at' => (string) ( $row['last_used_at'] ?? '' ),
-					'expires_at'   => (string) ( $row['expires_at'] ?? '' ),
-				);
-			},
-			$rows
-		);
-	}
-
-	/**
-	 * Determine whether at least one non-expired session is active.
-	 */
-	public function has_active_tokens(): bool {
-		global $wpdb;
-
-		$table = Installer::table_names()['access_tokens'];
-		$count = $wpdb->get_var(
-			$wpdb->prepare(
-				'SELECT COUNT(*) FROM %i WHERE revoked = 0 AND expires_at >= %s',
-				$table,
-				gmdate( 'Y-m-d H:i:s' )
-			)
-		);
-
-		return (int) $count > 0;
+		return $counts;
 	}
 
 	/**
@@ -255,6 +398,63 @@ final class AccessTokenRepository implements AccessTokenRepositoryInterface {
 	}
 
 	/**
+	 * Enable or disable direct write execution for one active connector session.
+	 *
+	 * Revoked or non-refreshable rows are intentionally ignored so the setting
+	 * only applies while the connection is still available to the assistant.
+	 *
+	 * @param int  $session_id Access-token table primary key.
+	 * @param bool $enabled    Whether direct writes are allowed.
+	 * @return bool Whether a row was updated.
+	 */
+	public function set_write_permission( int $session_id, bool $enabled ): bool {
+		return $this->set_access_level( $session_id, ConnectionAccessLevel::from_write_permission( $enabled ) );
+	}
+
+	/**
+	 * Set the admin-managed access level for one active connector session.
+	 *
+	 * Revoked or non-refreshable rows are intentionally ignored so the setting
+	 * only applies while the connection is still available to the assistant.
+	 *
+	 * @param int    $session_id Access-token table primary key.
+	 * @param string $level      Requested access level.
+	 * @return bool Whether a row was updated.
+	 */
+	public function set_access_level( int $session_id, string $level ): bool {
+		$session_id = absint( $session_id );
+		if ( $session_id <= 0 ) {
+			return false;
+		}
+
+		global $wpdb;
+
+		$tables                   = Installer::table_names();
+		$access_level             = ConnectionAccessLevel::normalize( $level );
+		$write_permission_enabled = ConnectionAccessLevel::allows_direct_write( $access_level ) ? 1 : 0;
+		$result                   = $wpdb->query(
+			$wpdb->prepare(
+				'UPDATE %i access_tokens
+				INNER JOIN %i refresh_tokens ON refresh_tokens.access_token_hash = access_tokens.token_hash
+				SET access_tokens.write_permission_enabled = %d,
+					access_tokens.access_level = %s
+				WHERE access_tokens.id = %d
+				AND access_tokens.revoked = 0
+				AND refresh_tokens.revoked = 0
+				AND refresh_tokens.expires_at >= %s',
+				$tables['access_tokens'],
+				$tables['refresh_tokens'],
+				$write_permission_enabled,
+				$access_level,
+				$session_id,
+				gmdate( 'Y-m-d H:i:s' )
+			)
+		);
+
+		return false !== $result && (int) $result > 0;
+	}
+
+	/**
 	 * Revoke every active access and refresh token.
 	 */
 	public function revoke_all(): void {
@@ -266,28 +466,175 @@ final class AccessTokenRepository implements AccessTokenRepositoryInterface {
 	}
 
 	/**
-	 * Delete expired access-token rows.
+	 * Revoke every active access and refresh token for one WordPress user.
 	 *
-	 * Revoked access tokens are preserved until they expire so active revocation
-	 * checks remain immediate and admin session state stays understandable.
-	 *
-	 * @param string|null $cutoff Optional UTC cutoff in Y-m-d H:i:s format.
-	 * @return int Number of deleted rows.
+	 * @param int $user_id WordPress user ID.
+	 * @return int Number of access-token sessions revoked.
 	 */
-	public function prune_expired( ?string $cutoff = null ): int {
+	public function revoke_user( int $user_id ): int {
+		$user_id = absint( $user_id );
+		if ( $user_id <= 0 ) {
+			return 0;
+		}
+
 		global $wpdb;
 
-		$table  = Installer::table_names()['access_tokens'];
+		$tables = Installer::table_names();
+		$wpdb->query(
+			$wpdb->prepare(
+				'UPDATE %i refresh_tokens
+				SET refresh_tokens.revoked = 1
+				WHERE refresh_tokens.revoked = 0
+				AND refresh_tokens.access_token_hash IN (
+					SELECT access_tokens.token_hash
+					FROM %i access_tokens
+					WHERE access_tokens.user_id = %d
+				)',
+				$tables['refresh_tokens'],
+				$tables['access_tokens'],
+				$user_id
+			)
+		);
+
+		$result = $wpdb->update(
+			$tables['access_tokens'],
+			array( 'revoked' => 1 ),
+			array(
+				'user_id' => $user_id,
+				'revoked' => 0,
+			),
+			array( '%d' ),
+			array( '%d', '%d' )
+		);
+
+		return false === $result ? 0 : (int) $result;
+	}
+
+	/**
+	 * Delete expired access-token rows that no longer anchor active refresh.
+	 *
+	 * Expired access-token rows are kept while a non-revoked refresh token can
+	 * still renew them so admin session state and revocation remain available
+	 * for the full connection window.
+	 *
+	 * @param string|null $cutoff Optional UTC cutoff in Y-m-d H:i:s format.
+	 * @param int         $limit  Maximum rows to delete in this pass.
+	 * @return int Number of deleted rows.
+	 */
+	public function prune_expired( ?string $cutoff = null, int $limit = self::DEFAULT_PRUNE_BATCH_SIZE ): int {
+		global $wpdb;
+
+		$tables = Installer::table_names();
 		$cutoff = null !== $cutoff && '' !== $cutoff ? $cutoff : gmdate( 'Y-m-d H:i:s' );
+		$limit  = $this->normalized_batch_limit( $limit );
 		$result = $wpdb->query(
 			$wpdb->prepare(
-				'DELETE FROM %i WHERE expires_at < %s',
-				$table,
-				$cutoff
+				'DELETE FROM %i
+				WHERE expires_at < %s
+				AND token_hash NOT IN (
+					SELECT access_token_hash
+					FROM %i
+					WHERE revoked = 0
+					AND expires_at >= %s
+				)
+				ORDER BY expires_at ASC
+				LIMIT %d',
+				$tables['access_tokens'],
+				$cutoff,
+				$tables['refresh_tokens'],
+				$cutoff,
+				$limit
 			)
 		);
 
 		return false === $result ? 0 : (int) $result;
+	}
+
+	/**
+	 * Capture access level state from an access token before refresh rotation revokes it.
+	 *
+	 * @param string $token_id Raw OAuth token identifier.
+	 */
+	private function capture_access_level_transfer( string $token_id ): void {
+		global $wpdb;
+
+		$table = Installer::table_names()['access_tokens'];
+		$row   = $wpdb->get_row(
+			$wpdb->prepare(
+				'SELECT client_id, user_id, resource, write_permission_enabled, access_level FROM %i WHERE token_hash = %s LIMIT 1',
+				$table,
+				$this->hash_identifier( $token_id )
+			),
+			ARRAY_A
+		);
+
+		if ( ! is_array( $row ) ) {
+			return;
+		}
+
+		$access_level = $this->access_level_from_row( $row );
+		if ( ConnectionAccessLevel::DEFAULT === $access_level ) {
+			return;
+		}
+
+		self::$pending_access_level_transfers[ $this->write_permission_transfer_key(
+			(string) ( $row['client_id'] ?? '' ),
+			isset( $row['user_id'] ) ? (string) $row['user_id'] : null,
+			(string) ( $row['resource'] ?? '' )
+		) ] = $access_level;
+	}
+
+	/**
+	 * Return pending access level state for a replacement access token.
+	 *
+	 * @param string      $client_id Client identifier.
+	 * @param string|null $user_id   User identifier.
+	 * @param string      $resource  Resource URL.
+	 */
+	private function consume_pending_access_level_transfer( string $client_id, ?string $user_id, string $resource ): string {
+		$key = $this->write_permission_transfer_key( $client_id, $user_id, $resource );
+		if ( ! isset( self::$pending_access_level_transfers[ $key ] ) ) {
+			return ConnectionAccessLevel::DEFAULT;
+		}
+
+		$access_level = self::$pending_access_level_transfers[ $key ];
+		unset( self::$pending_access_level_transfers[ $key ] );
+
+		return ConnectionAccessLevel::normalize( $access_level );
+	}
+
+	/**
+	 * Return the normalized access level for a token row.
+	 *
+	 * @param array<string, mixed> $row Access-token row.
+	 */
+	private function access_level_from_row( array $row ): string {
+		$access_level = ConnectionAccessLevel::normalize( (string) ( $row['access_level'] ?? '' ) );
+		if ( ConnectionAccessLevel::DEFAULT === $access_level && '1' === (string) ( $row['write_permission_enabled'] ?? '0' ) ) {
+			return ConnectionAccessLevel::SELECTIVE_WRITE;
+		}
+
+		return $access_level;
+	}
+
+	/**
+	 * Build a request-local key for refresh-token permission transfer.
+	 *
+	 * @param string      $client_id Client identifier.
+	 * @param string|null $user_id   User identifier.
+	 * @param string      $resource  Resource URL.
+	 */
+	private function write_permission_transfer_key( string $client_id, ?string $user_id, string $resource ): string {
+		return implode( '|', array( $client_id, (string) $user_id, $resource ) );
+	}
+
+	/**
+	 * Keep maintenance deletes bounded.
+	 *
+	 * @param int $limit Requested row limit.
+	 */
+	private function normalized_batch_limit( int $limit ): int {
+		return min( 1000, max( 1, $limit ) );
 	}
 
 	/**

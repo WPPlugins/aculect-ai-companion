@@ -1,5 +1,35 @@
 {
+  "0.5.0": {
+    "date": "2026-06-10",
+    "New": [
+      "Refreshed the AI Companion admin experience with clearer navigation, connection guidance, diagnostics, activity, and changelog surfaces.",
+      "Added AI Activity logging.",
+      "Added role-specific MCP ability policy controls and per-user access pause controls.",
+      "Added per-connection write permission controls for trusted assistants that should run write actions without confirmation blockers.",
+      "Added Intelligence Layer.",
+      "Added block and pattern knowledge so assistants can understand available WordPress blocks and patterns without relying on custom HTML blocks.",
+      "Added settings import, export, and reset actions for safer configuration transfer and recovery.",
+      "Added an authenticated MCP tool manifest export for diagnosing client-specific tool discovery differences.",
+      "Added guided MCP content workflow tools for long-form post planning, draft creation, section-based post updates, and Rank Math SEO updates.",
+      "Added reviewed learning suggestions so assistants can report improvement opportunities for admin review."
+    ],
+    "Improved": [
+      "Reduced unnecessary admin payload work for tab-specific data.",
+      "Removed statistics card rows from settings tabs so each screen stays focused on actions, filters, and operational state.",
+      "Hardened OAuth storage maintenance so repeated dynamic client registration is bounded without blocking valid connector retries.",
+      "Refined Connections and Abilities list views with tighter columns, assigned-abilities modals, access-level controls, and desktop-friendly DataViews layouts.",
+      "Polished settings header spacing, tab navigation, Advanced layout, admin notices, loading states, and connector branding.",
+      "Polished the connection access modal logo and form spacing.",
+      "Updated workflow tool availability so workflows only appear when the required underlying global abilities, role policy, and OAuth scopes allow them."
+    ],
+    "Reliability": [
+      "Added provider compatibility guards for Claude, ChatGPT, OpenAI, and Codex MCP tool descriptors and input schemas.",
+      "Expanded cleanup coverage for full uninstall data removal.",
+      "Expanded unit coverage for workflow tools, content intelligence indexing, activity logging, OAuth error handling, tool safety, and cleanup."
+    ]
+  },
   "0.4.0": {
+    "date": "2026-05-26",
     "New": [
       "Added featured image, author, taxonomy, and supported SEO metadata controls to content workflows.",
       "Added taxonomy term image assignment for supported content groups.",
@@ -20,6 +50,7 @@
     ]
   },
   "0.3.0": {
+    "date": "2026-05-22",
     "New": [
       "Added an AI Activity tab for reviewing write actions requested by connected AI assistants.",
       "Added a Connections control to temporarily pause or resume AI access without disconnecting assistants.",
@@ -38,6 +69,7 @@
     ]
   },
   "0.2.1": {
+    "date": "2026-05-20",
     "Fixed": [
       "Fixed diagnostics logging when the logs table is missing but the saved diagnostics database version is current.",
       "Added automatic repair for the diagnostics logs table during plugin boot."
@@ -51,6 +83,7 @@
     ]
   },
   "0.2.0": {
+    "date": "2026-05-18",
     "New": [
       "Added opt-in diagnostic logging for AI assistant connection flows.",
       "Added an Advanced setting to enable diagnostics and a Logs tab that appears only when logging is enabled.",
@@ -67,6 +100,7 @@
     ]
   },
   "0.1.0": {
+    "date": "2026-05-15",
     "New": [
       "Connect a supported AI assistant by copying one connection URL from WordPress.",
       "Approve each AI assistant in WordPress before it can access your site.",

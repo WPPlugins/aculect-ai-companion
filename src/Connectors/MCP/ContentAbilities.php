@@ -4,16 +4,24 @@ declare(strict_types=1);
 
 namespace Aculect\AICompanion\Connectors\MCP;
 
+use DateTimeImmutable;
+use DateTimeZone;
+
 /**
  * Content abilities implementation.
  */
 final class ContentAbilities extends AbstractAbilityService {
+	/**
+	 * List supported post types visible through MCP.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
 	public function list_post_types(): array {
 		$types = get_post_types( array(), 'objects' );
 		$items = array();
 
 		foreach ( $types as $type ) {
-			if ( ! $this->is_supported_post_type( $type ) ) {
+			if ( ! $type instanceof \WP_Post_Type || ! $this->is_supported_post_type( $type ) ) {
 				continue;
 			}
 
@@ -43,7 +51,7 @@ final class ContentAbilities extends AbstractAbilityService {
 		$post_type        = sanitize_key( (string) ( $args['post_type'] ?? 'post' ) );
 		$post_type_object = get_post_type_object( $post_type );
 
-		if ( ! $this->is_supported_post_type( $post_type_object ) || ! $this->can_read_post_type( $post_type_object ) ) {
+		if ( ! $post_type_object instanceof \WP_Post_Type || ! $this->is_supported_post_type( $post_type_object ) || ! $this->can_read_post_type( $post_type_object ) ) {
 			return $this->empty_collection( $page, $per_page );
 		}
 
@@ -65,7 +73,12 @@ final class ContentAbilities extends AbstractAbilityService {
 			)
 		);
 
-		$mapper = 'full' === $this->collection_context( $args ) ? 'map_post' : 'map_post_compact';
+			/**
+			 * Readable query posts.
+			 *
+			 * @var list<\WP_Post> $posts
+			 */
+			$mapper = 'full' === $this->collection_context( $args ) ? 'map_post' : 'map_post_compact';
 
 		return array(
 			'items'    => array_map( array( $this, $mapper ), $posts ),
@@ -84,12 +97,12 @@ final class ContentAbilities extends AbstractAbilityService {
 	 */
 	public function get_item( int $post_id ): array {
 		$post = get_post( $post_id );
-		if ( ! $post ) {
+		if ( ! $post instanceof \WP_Post ) {
 			return array();
 		}
 
 		$post_type_object = get_post_type_object( $post->post_type );
-		if ( ! $this->is_supported_post_type( $post_type_object ) || ! current_user_can( 'read_post', $post_id ) ) {
+		if ( ! $post_type_object instanceof \WP_Post_Type || ! $this->is_supported_post_type( $post_type_object ) || ! current_user_can( 'read_post', $post_id ) ) {
 			return array();
 		}
 
@@ -106,7 +119,7 @@ final class ContentAbilities extends AbstractAbilityService {
 		$post_type        = sanitize_key( (string) ( $data['post_type'] ?? 'post' ) );
 		$post_type_object = get_post_type_object( $post_type );
 
-		if ( ! $this->is_supported_post_type( $post_type_object ) || ! $this->can_create_post_type( $post_type_object ) ) {
+		if ( ! $post_type_object instanceof \WP_Post_Type || ! $this->is_supported_post_type( $post_type_object ) || ! $this->can_create_post_type( $post_type_object ) ) {
 			return $this->error( 'forbidden', 'You do not have permission to create this post type.' );
 		}
 
@@ -143,6 +156,14 @@ final class ContentAbilities extends AbstractAbilityService {
 			static fn( $value ): bool => null !== $value
 		);
 
+		$date_payload = $this->post_date_payload_from_data( $data );
+		if ( isset( $date_payload['error'] ) ) {
+			$error = $date_payload['error'];
+			return is_array( $error ) ? $error : $this->error( 'invalid_date', 'Date could not be resolved.' );
+		}
+
+		$payload = array_merge( $payload, $date_payload );
+
 		if ( array_key_exists( 'author', $data ) ) {
 			$author_id = absint( $data['author'] );
 			$error     = $this->author_assignment_error( $author_id, $post_type_object );
@@ -155,8 +176,19 @@ final class ContentAbilities extends AbstractAbilityService {
 
 		$taxonomy_assignments = $this->taxonomy_assignments( $data, $post_type );
 		if ( isset( $taxonomy_assignments['error'] ) ) {
-			return $taxonomy_assignments['error'];
+			/**
+			 * Taxonomy assignment error payload.
+			 *
+			 * @var array<string, mixed> $error
+			 */
+			$error = $taxonomy_assignments['error'];
+			return $error;
 		}
+		/**
+		 * Resolved taxonomy assignments.
+		 *
+		 * @var array<string, list<int>> $taxonomy_assignments
+		 */
 
 		if ( $this->is_dry_run( $data ) ) {
 			return $this->preview_response(
@@ -177,7 +209,7 @@ final class ContentAbilities extends AbstractAbilityService {
 		$post_id = wp_insert_post( $payload, true );
 
 		if ( is_wp_error( $post_id ) ) {
-			return $this->error( $post_id->get_error_code(), $post_id->get_error_message() );
+			return $this->error( (string) $post_id->get_error_code(), $post_id->get_error_message() );
 		}
 
 		if ( null !== $featured_media && false === set_post_thumbnail( (int) $post_id, $featured_media ) ) {
@@ -213,12 +245,12 @@ final class ContentAbilities extends AbstractAbilityService {
 		$post_id = absint( $data['id'] ?? 0 );
 		$post    = get_post( $post_id );
 
-		if ( ! $post ) {
+		if ( ! $post instanceof \WP_Post ) {
 			return $this->error( 'not_found', 'Content item not found.' );
 		}
 
 		$post_type_object = get_post_type_object( $post->post_type );
-		if ( ! $this->is_supported_post_type( $post_type_object ) || ! current_user_can( 'edit_post', $post_id ) ) {
+		if ( ! $post_type_object instanceof \WP_Post_Type || ! $this->is_supported_post_type( $post_type_object ) || ! current_user_can( 'edit_post', $post_id ) ) {
 			return $this->error( 'forbidden', 'You do not have permission to update this content item.' );
 		}
 
@@ -286,10 +318,29 @@ final class ContentAbilities extends AbstractAbilityService {
 			$update['post_status'] = $status;
 		}
 
+		$date_payload = $this->post_date_payload_from_data( $data );
+		if ( isset( $date_payload['error'] ) ) {
+			$error = $date_payload['error'];
+			return is_array( $error ) ? $error : $this->error( 'invalid_date', 'Date could not be resolved.' );
+		}
+
+		$update = array_merge( $update, $date_payload );
+
 		$taxonomy_assignments = $this->taxonomy_assignments( $data, $post->post_type );
 		if ( isset( $taxonomy_assignments['error'] ) ) {
-			return $taxonomy_assignments['error'];
+			/**
+			 * Taxonomy assignment error payload.
+			 *
+			 * @var array<string, mixed> $error
+			 */
+			$error = $taxonomy_assignments['error'];
+			return $error;
 		}
+		/**
+		 * Resolved taxonomy assignments.
+		 *
+		 * @var array<string, list<int>> $taxonomy_assignments
+		 */
 
 		$featured_media_change = $this->featured_media_change( $data, $post->post_type );
 		if ( isset( $featured_media_change['error'] ) ) {
@@ -307,12 +358,14 @@ final class ContentAbilities extends AbstractAbilityService {
 				array_merge(
 					$this->post_payload_changes(
 						array(
-							'post_title'   => $post->post_title,
-							'post_content' => $post->post_content,
-							'post_excerpt' => $post->post_excerpt,
-							'post_name'    => $post->post_name,
-							'post_status'  => $post->post_status,
-							'post_author'  => (int) $post->post_author,
+							'post_title'    => $post->post_title,
+							'post_content'  => $post->post_content,
+							'post_excerpt'  => $post->post_excerpt,
+							'post_name'     => $post->post_name,
+							'post_status'   => $post->post_status,
+							'post_author'   => (int) $post->post_author,
+							'post_date'     => $post->post_date,
+							'post_date_gmt' => $post->post_date_gmt,
 						),
 						$update
 					),
@@ -326,7 +379,7 @@ final class ContentAbilities extends AbstractAbilityService {
 
 		$result = wp_update_post( $update, true );
 		if ( is_wp_error( $result ) ) {
-			return $this->error( $result->get_error_code(), $result->get_error_message() );
+			return $this->error( (string) $result->get_error_code(), $result->get_error_message() );
 		}
 
 		$assignment_result = $this->apply_taxonomy_assignments( $post_id, $taxonomy_assignments );
@@ -343,5 +396,87 @@ final class ContentAbilities extends AbstractAbilityService {
 		}
 
 		return $this->get_item( $post_id );
+	}
+
+	/**
+	 * Convert a date tool argument into WordPress post date fields.
+	 *
+	 * @param array<string, mixed> $data Tool arguments.
+	 * @return array<string, mixed>
+	 */
+	private function post_date_payload_from_data( array $data ): array {
+		if ( ! array_key_exists( 'date', $data ) ) {
+			return array();
+		}
+
+		$date = trim( (string) $data['date'] );
+		if ( '' === $date ) {
+			return array( 'error' => $this->error( 'invalid_date', 'Date must be a non-empty ISO 8601 date/time string.' ) );
+		}
+
+		$parsed = $this->parse_post_date( $date );
+		if ( ! $parsed instanceof DateTimeImmutable ) {
+			return array( 'error' => $this->error( 'invalid_date', 'Date must use YYYY-MM-DDTHH:MM:SS, YYYY-MM-DD HH:MM:SS, or include a timezone offset such as 2026-06-01T09:00:00+00:00.' ) );
+		}
+
+		$site_date = $parsed->setTimezone( $this->site_timezone() );
+		$gmt_date  = $parsed->setTimezone( new DateTimeZone( 'UTC' ) );
+
+		return array(
+			'post_date'     => $site_date->format( 'Y-m-d H:i:s' ),
+			'post_date_gmt' => $gmt_date->format( 'Y-m-d H:i:s' ),
+		);
+	}
+
+	/**
+	 * Parse an explicit post date while rejecting rollover dates.
+	 *
+	 * @param string $date Submitted tool date.
+	 */
+	private function parse_post_date( string $date ): ?DateTimeImmutable {
+		$normalized = str_ends_with( $date, 'Z' ) ? substr( $date, 0, -1 ) . '+00:00' : $date;
+
+		if ( 1 === preg_match( '/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}[+-]\\d{2}:\\d{2}$/', $normalized ) ) {
+			return $this->create_date_from_format( '!Y-m-d\\TH:i:sP', $normalized, null );
+		}
+
+		if ( 1 === preg_match( '/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}$/', $date ) ) {
+			return $this->create_date_from_format( '!Y-m-d\\TH:i:s', $date, $this->site_timezone() );
+		}
+
+		if ( 1 === preg_match( '/^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$/', $date ) ) {
+			return $this->create_date_from_format( '!Y-m-d H:i:s', $date, $this->site_timezone() );
+		}
+
+		return null;
+	}
+
+	/**
+	 * Create a date object and reject parser warnings/errors.
+	 *
+	 * @param string            $format   Date format.
+	 * @param string            $date     Submitted tool date.
+	 * @param DateTimeZone|null $timezone Site timezone for local dates.
+	 */
+	private function create_date_from_format( string $format, string $date, ?DateTimeZone $timezone ): ?DateTimeImmutable {
+		$parsed = null === $timezone ? DateTimeImmutable::createFromFormat( $format, $date ) : DateTimeImmutable::createFromFormat( $format, $date, $timezone );
+		$errors = DateTimeImmutable::getLastErrors();
+
+		if ( false !== $errors && ( 0 < $errors['warning_count'] || 0 < $errors['error_count'] ) ) {
+			return null;
+		}
+
+		return $parsed instanceof DateTimeImmutable ? $parsed : null;
+	}
+
+	/**
+	 * Return the WordPress site timezone.
+	 */
+	private function site_timezone(): DateTimeZone {
+		if ( function_exists( 'wp_timezone' ) ) {
+			return wp_timezone();
+		}
+
+		return new DateTimeZone( 'UTC' );
 	}
 }

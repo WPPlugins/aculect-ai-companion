@@ -17,11 +17,15 @@ final class AbilitiesRegistry {
 	private const TOOL_NAME_PATTERN       = '/^[a-zA-Z0-9_-]{1,64}$/';
 
 	/**
-	 * Cached ability modules.
+	 * Process-wide cached ability modules.
+	 *
+	 * The registry is instantiated many times within one MCP request; module
+	 * construction is pure and definition data is immutable per request, so
+	 * one shared map avoids rebuilding ~45 module objects per instantiation.
 	 *
 	 * @var array<string, AbilityModuleInterface>|null
 	 */
-	private ?array $modules = null;
+	private static ?array $shared_modules = null;
 
 	/**
 	 * Return all abilities Aculect AI Companion can expose to assistant clients.
@@ -69,11 +73,18 @@ final class AbilitiesRegistry {
 	 * @return array<string, AbilityModuleInterface>
 	 */
 	public function modules(): array {
-		if ( null === $this->modules ) {
-			$this->modules = ( new FirstPartyAbilityModules() )->all();
+		if ( null === self::$shared_modules ) {
+			self::$shared_modules = ( new FirstPartyAbilityModules() )->all();
 		}
 
-		return $this->modules;
+		return self::$shared_modules;
+	}
+
+	/**
+	 * Reset the shared module cache (used by tests).
+	 */
+	public static function reset_module_cache(): void {
+		self::$shared_modules = null;
 	}
 
 	/**
@@ -141,7 +152,7 @@ final class AbilitiesRegistry {
 	/**
 	 * Persist enabled ability IDs after normalizing aliases and public names.
 	 *
-	 * @param array $ids Ability IDs or public tool names.
+	 * @param array<int|string, mixed> $ids Ability IDs or public tool names.
 	 */
 	public function save_enabled_ids( array $ids ): void {
 		update_option( self::OPTION_ENABLED_ABILITIES, $this->sanitize_ids( $ids ), false );
@@ -186,6 +197,22 @@ final class AbilitiesRegistry {
 		$module = $this->module( $id );
 
 		return null === $module || $module->is_read_only();
+	}
+
+	/**
+	 * Return operational ability IDs that must also be available before a workflow can run.
+	 *
+	 * @param string $id Internal ID, legacy alias, or public tool name.
+	 * @return list<string>
+	 */
+	public function dependency_ids( string $id ): array {
+		return match ( $this->internal_id( $id ) ) {
+			'content_workflow.prepare_post' => array( 'site.list_post_types' ),
+			'content_workflow.create_draft' => array( 'content.create_item' ),
+			'content_workflow.update_post' => array( 'content.update_item' ),
+			'seo_workflow.update_rankmath' => array( 'content.update_seo' ),
+			default => array(),
+		};
 	}
 
 	/**
@@ -253,7 +280,7 @@ final class AbilitiesRegistry {
 	/**
 	 * Sanitize persisted enabled IDs and drop unknown values.
 	 *
-	 * @param array $ids Ability IDs or public tool names.
+	 * @param array<int|string, mixed> $ids Ability IDs or public tool names.
 	 * @return list<string>
 	 */
 	private function sanitize_ids( array $ids ): array {
