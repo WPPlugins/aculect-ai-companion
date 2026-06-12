@@ -15,20 +15,38 @@ namespace Aculect\AICompanion\Connectors\MCP;
 final class McpToolAvailability {
 
 	/**
+	 * OAuth scopes granted to the active MCP request, when known.
+	 *
+	 * @var list<string>|null
+	 */
+	private static ?array $current_granted_scopes = null;
+
+	/**
+	 * Set request-local OAuth scopes for intelligence context generation.
+	 *
+	 * @param array<mixed>|null $scopes Granted OAuth scopes, or null when unknown.
+	 */
+	public static function set_current_granted_scopes( ?array $scopes ): void {
+		self::$current_granted_scopes = null === $scopes ? null : self::normalize_scope_list( $scopes );
+	}
+
+	/**
 	 * Return enabled operation modules followed by always-on intelligence modules.
 	 *
 	 * @param int                       $user_id      WordPress user ID.
 	 * @param AbilitiesRegistry|null    $registry     Optional ability registry.
 	 * @param IntelligenceRegistry|null $intelligence Optional intelligence registry.
+	 * @param array<mixed>|null         $granted_scopes Optional granted OAuth scopes.
 	 * @return array<string, AbilityModuleInterface>
 	 */
-	public function tool_modules_for_user( int $user_id, ?AbilitiesRegistry $registry = null, ?IntelligenceRegistry $intelligence = null ): array {
+	public function tool_modules_for_user( int $user_id, ?AbilitiesRegistry $registry = null, ?IntelligenceRegistry $intelligence = null, ?array $granted_scopes = null ): array {
 		$registry     = $registry ?? new AbilitiesRegistry();
 		$intelligence = $intelligence ?? new IntelligenceRegistry();
+		$scopes       = null === $granted_scopes ? null : self::normalize_scope_list( $granted_scopes );
 
 		return array_merge(
-			$this->ability_modules_for_user( $user_id, $registry ),
-			$intelligence->modules()
+			$this->ability_modules_for_user( $user_id, $registry, $scopes ),
+			$this->scope_filtered_modules( $intelligence->modules(), $scopes )
 		);
 	}
 
@@ -37,19 +55,22 @@ final class McpToolAvailability {
 	 *
 	 * @param int                    $user_id  WordPress user ID.
 	 * @param AbilitiesRegistry|null $registry Optional ability registry.
+	 * @param array<mixed>|null      $granted_scopes Optional granted OAuth scopes.
 	 * @return array<string, AbilityModuleInterface>
 	 */
-	public function ability_modules_for_user( int $user_id, ?AbilitiesRegistry $registry = null ): array {
+	public function ability_modules_for_user( int $user_id, ?AbilitiesRegistry $registry = null, ?array $granted_scopes = null ): array {
 		$registry = $registry ?? new AbilitiesRegistry();
+		$scopes   = null === $granted_scopes ? null : self::normalize_scope_list( $granted_scopes );
 
 		$modules        = ( new RoleAbilitiesPolicy() )->enabled_modules_for_user( $user_id, $registry );
-		$policy         = $this->ability_policy_for_user( $user_id, $registry );
+		$policy         = $this->ability_policy_for_user( $user_id, $registry, $scopes );
 		$global_enabled = (array) ( $policy['global_enabled_ids'] ?? array() );
 		$role_allowed   = (array) ( $policy['role_allowed_ids'] ?? array() );
 
 		return array_filter(
 			$modules,
-			fn ( AbilityModuleInterface $module ): bool => $this->dependencies_available( $module->id(), $global_enabled, $role_allowed, $registry )
+			fn ( AbilityModuleInterface $module ): bool => $this->dependencies_available( $module->id(), $global_enabled, $role_allowed, $registry, $scopes )
+				&& $this->scopes_available( $module->required_scopes(), $scopes )
 		);
 	}
 
@@ -58,10 +79,12 @@ final class McpToolAvailability {
 	 *
 	 * @param int                    $user_id  WordPress user ID.
 	 * @param AbilitiesRegistry|null $registry Optional ability registry.
+	 * @param array<mixed>|null      $granted_scopes Optional granted OAuth scopes.
 	 * @return array<string, mixed>
 	 */
-	public function ability_policy_for_user( int $user_id, ?AbilitiesRegistry $registry = null ): array {
+	public function ability_policy_for_user( int $user_id, ?AbilitiesRegistry $registry = null, ?array $granted_scopes = null ): array {
 		$registry       = $registry ?? new AbilitiesRegistry();
+		$scopes         = null === $granted_scopes ? null : self::normalize_scope_list( $granted_scopes );
 		$policy         = new RoleAbilitiesPolicy();
 		$all_ids        = array_keys( $registry->definitions() );
 		$global_enabled = $registry->enabled_ids();
@@ -69,24 +92,28 @@ final class McpToolAvailability {
 		$exposed        = array_values(
 			array_filter(
 				array_intersect( $all_ids, $global_enabled, $role_allowed ),
-				fn ( string $ability_id ): bool => $this->dependencies_available( $ability_id, $global_enabled, $role_allowed, $registry )
+				fn ( string $ability_id ): bool => $this->dependencies_available( $ability_id, $global_enabled, $role_allowed, $registry, $scopes )
+					&& $this->scopes_available( $registry->required_scopes( $ability_id ), $scopes )
 			)
 		);
 		$roles          = $this->roles_for_user( $user_id );
+		$user_state     = $this->user_policy_state( $user_id, $roles );
 
-		$explicit_role_policy     = count(
+		$explicit_role_policy = count(
 			array_filter(
 				$roles,
 				static fn ( string $role ): bool => $policy->has_explicit_policy( $role )
 			)
 		) > 0;
-		$default_read_only_policy = array() !== $roles
-			&& ! in_array( 'administrator', $roles, true )
-			&& ! $explicit_role_policy;
+		if ( 'default_read_only' === $user_state && $explicit_role_policy ) {
+			$user_state = 'explicit_role_policy';
+		}
+		$default_read_only_policy = 'default_read_only' === $user_state && ! $explicit_role_policy;
 
 		return array(
 			'user_id'                   => $user_id,
 			'user_roles'                => $roles,
+			'user_policy_state'         => $user_state,
 			'global_enabled_count'      => count( $global_enabled ),
 			'role_allowed_count'        => count( $role_allowed ),
 			'exposed_ability_count'     => count( $exposed ),
@@ -98,8 +125,12 @@ final class McpToolAvailability {
 			'blocked_by_role_ids'       => array_values( array_diff( $global_enabled, $role_allowed ) ),
 			'explicit_role_policy'      => $explicit_role_policy,
 			'default_read_only_policy'  => $default_read_only_policy,
+			'missing_user'              => 'missing_user' === $user_state,
+			'missing_role'              => 'missing_role' === $user_state,
 			'operation_tool_names'      => array_values( array_map( array( $registry, 'tool_name' ), $exposed ) ),
 			'global_enabled_tool_names' => array_values( array_map( array( $registry, 'tool_name' ), $global_enabled ) ),
+			'scope_aware'               => null !== $scopes,
+			'granted_scopes'            => null === $scopes ? array() : $scopes,
 		);
 	}
 
@@ -110,7 +141,7 @@ final class McpToolAvailability {
 	 * @return array<string, mixed>
 	 */
 	public function ability_policy_for_current_user( ?AbilitiesRegistry $registry = null ): array {
-		return $this->ability_policy_for_user( $this->current_user_id(), $registry );
+		return $this->ability_policy_for_user( $this->current_user_id(), $registry, self::$current_granted_scopes );
 	}
 
 	/**
@@ -118,21 +149,27 @@ final class McpToolAvailability {
 	 *
 	 * @param int                    $user_id  WordPress user ID.
 	 * @param AbilitiesRegistry|null $registry Optional ability registry.
+	 * @param array<mixed>|null      $granted_scopes Optional granted OAuth scopes.
 	 * @return array<string, mixed>
 	 */
-	public function operations_manifest_for_user( int $user_id, ?AbilitiesRegistry $registry = null ): array {
+	public function operations_manifest_for_user( int $user_id, ?AbilitiesRegistry $registry = null, ?array $granted_scopes = null ): array {
 		$registry = $registry ?? new AbilitiesRegistry();
-		$policy   = $this->ability_policy_for_user( $user_id, $registry );
+		$policy   = $this->ability_policy_for_user( $user_id, $registry, $granted_scopes );
 
 		return array(
-			'description'        => 'Exact MCP operational tool names and availability for the connected WordPress user. Choose only available tools; blocked_by explains why an operation is unavailable (global_disabled, role_policy, or role_default_read_only) before assuming WordPress data or permissions are missing.',
+			'description'        => 'Exact MCP operational tool names and availability for the connected WordPress user. Choose only available tools; blocked_by explains why an operation is unavailable (global_disabled, role_policy, role_default_read_only, missing_user, missing_role, or oauth_scope) before assuming WordPress data or permissions are missing.',
 			'policy'             => array(
 				'user_id'                  => $policy['user_id'],
 				'user_roles'               => $policy['user_roles'],
+				'user_policy_state'        => $policy['user_policy_state'],
 				'exposed_ability_count'    => $policy['exposed_ability_count'],
 				'all_ability_count'        => $policy['all_ability_count'],
 				'explicit_role_policy'     => $policy['explicit_role_policy'],
 				'default_read_only_policy' => $policy['default_read_only_policy'],
+				'scope_aware'              => $policy['scope_aware'],
+				'granted_scopes'           => $policy['granted_scopes'],
+				'missing_user'             => $policy['missing_user'],
+				'missing_role'             => $policy['missing_role'],
 			),
 			'content'            => $this->operation_group(
 				array(
@@ -223,7 +260,7 @@ final class McpToolAvailability {
 	 * @return array<string, mixed>
 	 */
 	public function operations_manifest_for_current_user( ?AbilitiesRegistry $registry = null ): array {
-		return $this->operations_manifest_for_user( $this->current_user_id(), $registry );
+		return $this->operations_manifest_for_user( $this->current_user_id(), $registry, self::$current_granted_scopes );
 	}
 
 	/**
@@ -255,45 +292,59 @@ final class McpToolAvailability {
 		$global_enabled       = (array) ( $policy['global_enabled_ids'] ?? array() );
 		$role_allowed         = (array) ( $policy['role_allowed_ids'] ?? array() );
 		$exposed              = (array) ( $policy['exposed_ability_ids'] ?? array() );
+		$scope_aware          = true === ( $policy['scope_aware'] ?? false );
+		$granted_scopes       = self::normalize_scope_list( (array) ( $policy['granted_scopes'] ?? array() ) );
 		$module               = $registry->module( $ability_id );
+		$required_scopes      = null === $module ? $registry->required_scopes( $ability_id ) : $module->required_scopes();
+		$is_read_only         = null === $module ? $registry->is_read_only( $ability_id ) : $module->is_read_only();
 		$blocked_by           = '';
 		$blocked_dependencies = array();
+		$missing_scopes       = array();
 
 		if ( ! in_array( $ability_id, $global_enabled, true ) ) {
 			$blocked_by = 'global_disabled';
 		} elseif ( ! in_array( $ability_id, $role_allowed, true ) ) {
-			$blocked_by = true === ( $policy['default_read_only_policy'] ?? false ) && null !== $module && ! $module->is_read_only()
-				? 'role_default_read_only'
-				: 'role_policy';
+			$blocked_by = $this->role_block_reason( $policy, $module );
+		} elseif ( $scope_aware && ! $this->scopes_available( $required_scopes, $granted_scopes ) ) {
+			$blocked_by     = 'oauth_scope';
+			$missing_scopes = $this->missing_scopes( $required_scopes, $granted_scopes );
 		} else {
 			foreach ( $registry->dependency_ids( $ability_id ) as $dependency_id ) {
+				$dependency = $registry->module( $dependency_id );
+
 				if ( ! in_array( $dependency_id, $global_enabled, true ) ) {
 					$blocked_by             = 'global_disabled';
 					$blocked_dependencies[] = $dependency_id;
 				} elseif ( ! in_array( $dependency_id, $role_allowed, true ) ) {
-					$dependency             = $registry->module( $dependency_id );
-					$blocked_by             = true === ( $policy['default_read_only_policy'] ?? false ) && null !== $dependency && ! $dependency->is_read_only()
-						? 'role_default_read_only'
-						: 'role_policy';
+					$blocked_by             = $this->role_block_reason( $policy, $dependency );
 					$blocked_dependencies[] = $dependency_id;
+				} elseif ( $scope_aware ) {
+					$dependency_scopes = null === $dependency ? $registry->required_scopes( $dependency_id ) : $dependency->required_scopes();
+					if ( ! $this->scopes_available( $dependency_scopes, $granted_scopes ) ) {
+						$blocked_by             = 'oauth_scope';
+						$blocked_dependencies[] = $dependency_id;
+						$missing_scopes         = array_merge( $missing_scopes, $this->missing_scopes( $dependency_scopes, $granted_scopes ) );
+					}
 				}
 			}
 		}
 
 		$available = in_array( $ability_id, $exposed, true ) && '' === $blocked_by;
 
-		// Compact on purpose: scopes, read-only flags, and schemas already ship
-		// in tools/list. Repeating them per operation in every intelligence
-		// context response burns AI-client context tokens for no decision value.
 		$entry = array(
-			'tool'      => $registry->tool_name( $ability_id ),
-			'available' => $available,
+			'tool'            => $registry->tool_name( $ability_id ),
+			'available'       => $available,
+			'required_scopes' => array_values( $required_scopes ),
+			'read_only'       => $is_read_only,
 		);
 
 		if ( ! $available ) {
 			$entry['blocked_by'] = array() === $blocked_dependencies
 				? $blocked_by
 				: $blocked_by . ':' . implode( ',', array_unique( $blocked_dependencies ) );
+			if ( array() !== $missing_scopes ) {
+				$entry['missing_scopes'] = array_values( array_unique( $missing_scopes ) );
+			}
 		}
 
 		return $entry;
@@ -306,15 +357,113 @@ final class McpToolAvailability {
 	 * @param string[]          $global_enabled Globally enabled IDs.
 	 * @param string[]          $role_allowed   Role-allowed IDs.
 	 * @param AbilitiesRegistry $registry       Ability registry.
+	 * @param array|null        $granted_scopes Optional granted OAuth scopes.
+	 * @phpstan-param list<string>|null $granted_scopes
 	 */
-	private function dependencies_available( string $ability_id, array $global_enabled, array $role_allowed, AbilitiesRegistry $registry ): bool {
+	private function dependencies_available( string $ability_id, array $global_enabled, array $role_allowed, AbilitiesRegistry $registry, ?array $granted_scopes = null ): bool {
 		foreach ( $registry->dependency_ids( $ability_id ) as $dependency_id ) {
 			if ( ! in_array( $dependency_id, $global_enabled, true ) || ! in_array( $dependency_id, $role_allowed, true ) ) {
+				return false;
+			}
+
+			if ( null !== $granted_scopes && ! $this->scopes_available( $registry->required_scopes( $dependency_id ), $granted_scopes ) ) {
 				return false;
 			}
 		}
 
 		return true;
+	}
+
+	/**
+	 * Return only modules whose OAuth scopes are granted, or all modules when scopes are unknown.
+	 *
+	 * @param array<string, AbilityModuleInterface> $modules        Modules keyed by ID.
+	 * @param array|null                            $granted_scopes Optional granted OAuth scopes.
+	 * @phpstan-param list<string>|null $granted_scopes
+	 * @return array<string, AbilityModuleInterface>
+	 */
+	private function scope_filtered_modules( array $modules, ?array $granted_scopes ): array {
+		if ( null === $granted_scopes ) {
+			return $modules;
+		}
+
+		return array_filter(
+			$modules,
+			fn ( AbilityModuleInterface $module ): bool => $this->scopes_available( $module->required_scopes(), $granted_scopes )
+		);
+	}
+
+	/**
+	 * Check whether every required OAuth scope is present.
+	 *
+	 * @param array<mixed> $required       Required OAuth scopes.
+	 * @param array|null   $granted_scopes Granted OAuth scopes, or null when unknown.
+	 * @phpstan-param list<string>|null $granted_scopes
+	 */
+	private function scopes_available( array $required, ?array $granted_scopes ): bool {
+		if ( null === $granted_scopes ) {
+			return true;
+		}
+
+		return array() === $this->missing_scopes( $required, $granted_scopes );
+	}
+
+	/**
+	 * Return required scopes missing from a granted scope list.
+	 *
+	 * @param array<mixed> $required       Required OAuth scopes.
+	 * @param array        $granted_scopes Granted OAuth scopes.
+	 * @phpstan-param list<string> $granted_scopes
+	 * @return list<string>
+	 */
+	private function missing_scopes( array $required, array $granted_scopes ): array {
+		$required = self::normalize_scope_list( $required );
+
+		return array_values(
+			array_filter(
+				$required,
+				static fn ( string $scope ): bool => ! in_array( $scope, $granted_scopes, true )
+			)
+		);
+	}
+
+	/**
+	 * Normalize OAuth scope lists.
+	 *
+	 * @param array<mixed> $scopes Raw scopes.
+	 * @return list<string>
+	 */
+	private static function normalize_scope_list( array $scopes ): array {
+		return array_values(
+			array_unique(
+				array_filter(
+					array_map( 'strval', $scopes ),
+					static fn ( string $scope ): bool => '' !== $scope
+				)
+			)
+		);
+	}
+
+	/**
+	 * Resolve a role-policy blocker label for operation diagnostics.
+	 *
+	 * @param array<string, mixed>        $policy Ability policy details.
+	 * @param AbilityModuleInterface|null $module Blocked module, if known.
+	 */
+	private function role_block_reason( array $policy, ?AbilityModuleInterface $module ): string {
+		if ( true === ( $policy['missing_user'] ?? false ) ) {
+			return 'missing_user';
+		}
+
+		if ( true === ( $policy['missing_role'] ?? false ) ) {
+			return 'missing_role';
+		}
+
+		if ( true === ( $policy['default_read_only_policy'] ?? false ) && null !== $module && ! $module->is_read_only() ) {
+			return 'role_default_read_only';
+		}
+
+		return 'role_policy';
 	}
 
 	/**
@@ -341,5 +490,33 @@ final class McpToolAvailability {
 		}
 
 		return array_values( array_map( 'strval', (array) $user->roles ) );
+	}
+
+	/**
+	 * Return the role-policy state for a user.
+	 *
+	 * @param int   $user_id WordPress user ID.
+	 * @param array $roles   User role slugs.
+	 * @phpstan-param list<string> $roles
+	 */
+	private function user_policy_state( int $user_id, array $roles ): string {
+		if ( $user_id <= 0 || ! function_exists( 'get_userdata' ) ) {
+			return 'missing_user';
+		}
+
+		$user = get_userdata( $user_id );
+		if ( ! is_object( $user ) ) {
+			return 'missing_user';
+		}
+
+		if ( array() === $roles ) {
+			return 'missing_role';
+		}
+
+		if ( in_array( 'administrator', $roles, true ) ) {
+			return 'administrator';
+		}
+
+		return 'default_read_only';
 	}
 }
