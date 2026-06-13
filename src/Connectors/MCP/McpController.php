@@ -624,10 +624,11 @@ final class McpController {
 			' ',
 			array(
 				'Aculect AI Companion is a WordPress MCP server with read-only Aculect Intelligence context tools and separately governed operational tools.',
+				'When the user asks what is possible, what can be managed, or which abilities/workflows are available, call intelligence_capabilities_get_directory first.',
 				'Before planning site, content, brand, or developer work, call the relevant context tool: intelligence_site_get_context, intelligence_content_get_context, intelligence_developer_get_context, or intelligence_brand_get_context.',
 				'Use the returned operations manifest to choose only available operational tools; unavailable operations explain global ability, role policy, or OAuth scope blockers.',
 				'For fast content discovery, prefer content_search_items, content_search_chunks, content_find_related, and content_find_internal_links before reading full posts; refresh stale index rows with content_index_refresh_batch when available.',
-				'Use memory_list for durable Aculect Intelligence guidance; do not require ChatGPT or Claude saved memory to understand the site.',
+				'Use memory_list for durable Aculect Intelligence guidance; do not require ChatGPT or Claude saved memory to understand the site. Submit new durable guidance with intelligence_feedback_submit for admin review unless the user explicitly authorizes memory_save.',
 				'For normal WordPress content creation or editing, call content_workflow_prepare_post first, then prefer content_workflow_create_draft, content_workflow_update_post, or seo_workflow_update_rankmath when available.',
 				'Use atomic content, taxonomy, media, and SEO tools only when a workflow tool is unavailable or the user asks for a narrow direct operation.',
 				'If intelligence is incomplete, stale, or causes poor results, call intelligence_feedback_submit with a bounded learning suggestion for admin review.',
@@ -668,14 +669,20 @@ final class McpController {
 
 		return $this->object_output_schema(
 			array(
-				'type'              => array( 'type' => 'string' ),
-				'label'             => array( 'type' => 'string' ),
-				'description'       => array( 'type' => 'string' ),
-				'operations'        => array( 'type' => 'object' ),
-				'guidance'          => array( 'type' => 'object' ),
-				'learning_protocol' => array( 'type' => 'object' ),
-				'items'             => array( 'type' => 'array' ),
-				'summary'           => array( 'type' => 'object' ),
+				'type'                 => array( 'type' => 'string' ),
+				'label'                => array( 'type' => 'string' ),
+				'description'          => array( 'type' => 'string' ),
+				'operations'           => array( 'type' => 'object' ),
+				'regular_abilities'    => array( 'type' => 'array' ),
+				'workflows'            => array( 'type' => 'object' ),
+				'intelligence'         => array( 'type' => 'object' ),
+				'blocked_capabilities' => array( 'type' => 'object' ),
+				'example_prompts'      => array( 'type' => 'array' ),
+				'next_actions'         => array( 'type' => 'array' ),
+				'guidance'             => array( 'type' => 'object' ),
+				'learning_protocol'    => array( 'type' => 'object' ),
+				'items'                => array( 'type' => 'array' ),
+				'summary'              => array( 'type' => 'object' ),
 			)
 		);
 	}
