@@ -260,33 +260,47 @@ final class ContentIndexRepository {
 		$offset   = ( $page - 1 ) * $per_page;
 		$where    = $this->content_where_clause( $args );
 		$table    = Installer::content_index_table();
+		$count    = $this->bool_arg( $args['include_total'] ?? true, true );
+		$limit    = $count ? $per_page : $per_page + 1;
 
 		$rows = $wpdb->get_results(
 			// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- Dynamic filters add a variable number of placeholder values via argument unpacking.
 			$wpdb->prepare(
 				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- WHERE clause is built from fixed fragments and placeholder values in content_where_clause().
 				"SELECT * FROM %i {$where['sql']} ORDER BY stale ASC, modified_gmt DESC, object_id DESC LIMIT %d OFFSET %d",
-				...array_merge( array( $table ), $where['values'], array( $per_page, $offset ) )
+				...array_merge( array( $table ), $where['values'], array( $limit, $offset ) )
 			),
 			ARRAY_A
 		);
 
-		$total = (int) $wpdb->get_var(
-			$wpdb->prepare(
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- WHERE clause is built from fixed fragments and placeholder values in content_where_clause().
-				"SELECT COUNT(*) FROM %i {$where['sql']}",
-				...array_merge( array( $table ), $where['values'] )
-			)
-		);
+		$rows     = is_array( $rows ) ? $rows : array();
+		$has_more = ! $count && count( $rows ) > $per_page;
+		$rows     = $has_more ? array_slice( $rows, 0, $per_page ) : $rows;
 
-		return array(
-			'items'    => is_array( $rows ) ? array_map( array( $this, 'public_content_row' ), $rows ) : array(),
-			'total'    => $total,
+		$result = array(
+			'items'    => array_map( array( $this, 'public_content_row' ), $rows ),
 			'page'     => $page,
 			'per_page' => $per_page,
 			'context'  => $this->context( $args ),
-			'index'    => $this->summary(),
 		);
+
+		if ( $count ) {
+			$result['total'] = (int) $wpdb->get_var(
+				$wpdb->prepare(
+					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- WHERE clause is built from fixed fragments and placeholder values in content_where_clause().
+					"SELECT COUNT(*) FROM %i {$where['sql']}",
+					...array_merge( array( $table ), $where['values'] )
+				)
+			);
+		} else {
+			$result['has_more'] = $has_more;
+		}
+
+		if ( $this->bool_arg( $args['include_index_summary'] ?? true, true ) ) {
+			$result['index'] = $this->summary();
+		}
+
+		return $result;
 	}
 
 	/**
@@ -304,36 +318,49 @@ final class ContentIndexRepository {
 		$where     = $this->chunk_where_clause( $args );
 		$chunk_tbl = Installer::content_chunks_table();
 		$index_tbl = Installer::content_index_table();
+		$count     = $this->bool_arg( $args['include_total'] ?? true, true );
+		$limit     = $count ? $per_page : $per_page + 1;
 
 		$rows = $wpdb->get_results(
 			// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- Dynamic filters add a variable number of placeholder values via argument unpacking.
 			$wpdb->prepare(
 				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- WHERE clause is built from fixed fragments and placeholder values in chunk_where_clause().
 				"SELECT chunks.*, idx.title, idx.post_type, idx.post_status, idx.permalink, idx.stale FROM %i chunks INNER JOIN %i idx ON idx.object_id = chunks.object_id {$where['sql']} ORDER BY idx.stale ASC, chunks.word_count DESC, chunks.id DESC LIMIT %d OFFSET %d",
-				...array_merge( array( $chunk_tbl, $index_tbl ), $where['values'], array( $per_page, $offset ) )
+				...array_merge( array( $chunk_tbl, $index_tbl ), $where['values'], array( $limit, $offset ) )
 			),
 			ARRAY_A
 		);
 
-		$total = (int) $wpdb->get_var(
-			// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- Query has two identifier placeholders plus a variable number of safe filter placeholders.
-			$wpdb->prepare(
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- WHERE clause is built from fixed fragments and placeholder values in chunk_where_clause().
-				"SELECT COUNT(*) FROM %i chunks INNER JOIN %i idx ON idx.object_id = chunks.object_id {$where['sql']}",
-				...array_merge( array( $chunk_tbl, $index_tbl ), $where['values'] )
-			)
-		);
+		$rows     = is_array( $rows ) ? $rows : array();
+		$has_more = ! $count && count( $rows ) > $per_page;
+		$rows     = $has_more ? array_slice( $rows, 0, $per_page ) : $rows;
+		$context  = $this->context( $args );
 
-		$context = $this->context( $args );
-
-		return array(
-			'items'    => is_array( $rows ) ? array_map( fn ( array $row ): array => $this->public_chunk_row( $row, $context ), $rows ) : array(),
-			'total'    => $total,
+		$result = array(
+			'items'    => array_map( fn ( array $row ): array => $this->public_chunk_row( $row, $context ), $rows ),
 			'page'     => $page,
 			'per_page' => $per_page,
 			'context'  => $context,
-			'index'    => $this->summary(),
 		);
+
+		if ( $count ) {
+			$result['total'] = (int) $wpdb->get_var(
+				// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- Query has two identifier placeholders plus a variable number of safe filter placeholders.
+				$wpdb->prepare(
+					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- WHERE clause is built from fixed fragments and placeholder values in chunk_where_clause().
+					"SELECT COUNT(*) FROM %i chunks INNER JOIN %i idx ON idx.object_id = chunks.object_id {$where['sql']}",
+					...array_merge( array( $chunk_tbl, $index_tbl ), $where['values'] )
+				)
+			);
+		} else {
+			$result['has_more'] = $has_more;
+		}
+
+		if ( $this->bool_arg( $args['include_index_summary'] ?? true, true ) ) {
+			$result['index'] = $this->summary();
+		}
+
+		return $result;
 	}
 
 	/**
@@ -379,6 +406,72 @@ final class ContentIndexRepository {
 			'total_items'       => (int) ( $row['total'] ?? 0 ),
 			'stale_items'       => (int) ( $row['stale'] ?? 0 ),
 			'latest_indexed_at' => (string) ( $row['latest_indexed_at'] ?? '' ),
+		);
+	}
+
+	/**
+	 * Return job counts grouped by status for one job type.
+	 *
+	 * @param string $type Job type.
+	 * @return array<string, int>
+	 */
+	public function job_status_counts( string $type = 'content_index_refresh' ): array {
+		global $wpdb;
+
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				'SELECT status, COUNT(*) AS total FROM %i WHERE job_type = %s GROUP BY status',
+				Installer::jobs_table(),
+				$this->key( $type, 60 )
+			),
+			ARRAY_A
+		);
+
+		$counts = array(
+			'queued'   => 0,
+			'running'  => 0,
+			'partial'  => 0,
+			'complete' => 0,
+			'failed'   => 0,
+		);
+
+		foreach ( is_array( $rows ) ? $rows : array() as $row ) {
+			if ( ! is_array( $row ) ) {
+				continue;
+			}
+
+			$status            = $this->job_status( $row['status'] ?? '' );
+			$counts[ $status ] = (int) ( $row['total'] ?? 0 );
+		}
+
+		return $counts;
+	}
+
+	/**
+	 * Return recent job summaries without args or result payloads.
+	 *
+	 * @param int    $limit Maximum jobs.
+	 * @param string $type  Job type.
+	 * @return list<array<string, mixed>>
+	 */
+	public function recent_job_summaries( int $limit = 5, string $type = 'content_index_refresh' ): array {
+		global $wpdb;
+
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				'SELECT id, job_key, job_type, status, total_items, processed_items, error_count, created_at, updated_at FROM %i WHERE job_type = %s ORDER BY updated_at DESC, id DESC LIMIT %d',
+				Installer::jobs_table(),
+				$this->key( $type, 60 ),
+				min( 20, max( 1, $limit ) )
+			),
+			ARRAY_A
+		);
+
+		return array_values(
+			array_map(
+				array( $this, 'public_job_summary_row' ),
+				array_filter( is_array( $rows ) ? $rows : array(), 'is_array' )
+			)
 		);
 	}
 
@@ -452,6 +545,45 @@ final class ContentIndexRepository {
 			'status'  => 'success',
 			'memory'  => $this->memory_by_key( $key ),
 			'message' => 'Memory item saved for future Aculect Intelligence responses.',
+		);
+	}
+
+	/**
+	 * Delete one durable memory item.
+	 *
+	 * @param string $key Memory key.
+	 * @return array<string, mixed>
+	 */
+	public function delete_memory( string $key ): array {
+		global $wpdb;
+
+		$key = $this->memory_key( $key );
+		if ( '' === $key ) {
+			return array(
+				'status'  => 'error',
+				'error'   => 'invalid_memory_key',
+				'message' => 'Provide a stable memory key.',
+			);
+		}
+
+		$result = $wpdb->delete(
+			Installer::memory_items_table(),
+			array( 'memory_key' => $key ),
+			array( '%s' )
+		);
+
+		if ( false === $result ) {
+			return array(
+				'status'  => 'error',
+				'error'   => 'memory_delete_failed',
+				'message' => 'Memory item could not be deleted.',
+			);
+		}
+
+		return array(
+			'status'  => 'success',
+			'deleted' => (int) $result,
+			'key'     => $key,
 		);
 	}
 
@@ -770,6 +902,26 @@ final class ContentIndexRepository {
 	}
 
 	/**
+	 * Return a public job summary row without args or result payloads.
+	 *
+	 * @param array<string, mixed> $row Database row.
+	 * @return array<string, mixed>
+	 */
+	private function public_job_summary_row( array $row ): array {
+		return array(
+			'id'              => (int) ( $row['id'] ?? 0 ),
+			'job_key'         => (string) ( $row['job_key'] ?? '' ),
+			'job_type'        => (string) ( $row['job_type'] ?? '' ),
+			'status'          => $this->job_status( $row['status'] ?? '' ),
+			'total_items'     => (int) ( $row['total_items'] ?? 0 ),
+			'processed_items' => (int) ( $row['processed_items'] ?? 0 ),
+			'error_count'     => (int) ( $row['error_count'] ?? 0 ),
+			'created_at'      => (string) ( $row['created_at'] ?? '' ),
+			'updated_at'      => (string) ( $row['updated_at'] ?? '' ),
+		);
+	}
+
+	/**
 	 * Build content search WHERE clause.
 	 *
 	 * @param array<string, mixed> $args Search args.
@@ -811,6 +963,12 @@ final class ContentIndexRepository {
 		if ( array_key_exists( 'stale', $args ) ) {
 			$clauses[] = 'stale = %d';
 			$values[]  = empty( $args['stale'] ) ? 0 : 1;
+		}
+
+		$max_word_count = absint( $args['max_word_count'] ?? 0 );
+		if ( $max_word_count > 0 ) {
+			$clauses[] = 'word_count <= %d';
+			$values[]  = $max_word_count;
 		}
 
 		return array(
@@ -1001,6 +1159,34 @@ final class ContentIndexRepository {
 	 */
 	private function use_fulltext_search(): bool {
 		return (bool) apply_filters( 'aculect_ai_companion_content_index_use_fulltext', true );
+	}
+
+	/**
+	 * Return a normalized boolean argument.
+	 *
+	 * @param mixed $value   Raw argument value.
+	 * @param bool  $default Default when the value is not a recognizable scalar.
+	 */
+	private function bool_arg( mixed $value, bool $default ): bool {
+		if ( is_bool( $value ) ) {
+			return $value;
+		}
+
+		if ( is_int( $value ) ) {
+			return 1 === $value;
+		}
+
+		if ( is_string( $value ) ) {
+			$value = strtolower( trim( $value ) );
+			if ( in_array( $value, array( '1', 'true', 'yes', 'on' ), true ) ) {
+				return true;
+			}
+			if ( in_array( $value, array( '0', 'false', 'no', 'off' ), true ) ) {
+				return false;
+			}
+		}
+
+		return $default;
 	}
 
 	/**

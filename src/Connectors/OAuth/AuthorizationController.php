@@ -308,26 +308,36 @@ final class AuthorizationController {
 	 * @param string                $resource MCP resource URL.
 	 */
 	private function render_consent_markup( array $params, ClientEntity $client, string $resource ): void {
-		$current_user = wp_get_current_user();
-		$site_name    = get_bloginfo( 'name' );
-		$scope        = $this->scope_from_params( $params );
-		$actions      = $this->scope_summary( $scope );
+		unset( $resource );
+
+		$site_name = get_bloginfo( 'name' );
+		$site_host = (string) wp_parse_url( home_url(), PHP_URL_HOST );
+		$assistant = $this->client_label( $client );
 
 		nocache_headers();
 		?>
 <div class="aculect-ai-companion-oauth-page aculect-ai-companion-oauth-page--admin">
 	<div class="aculect-ai-companion-oauth-card" role="main" aria-labelledby="aculect-ai-companion-oauth-title">
 		<div class="aculect-ai-companion-oauth-brand">Aculect AI Companion</div>
-			<h1 id="aculect-ai-companion-oauth-title" class="aculect-ai-companion-oauth-title"><?php echo esc_html__( 'Approve AI assistant access', 'aculect-ai-companion' ); ?></h1>
+			<div class="aculect-ai-companion-oauth-eyebrow"><?php echo esc_html__( 'Connection request', 'aculect-ai-companion' ); ?></div>
+			<h1 id="aculect-ai-companion-oauth-title" class="aculect-ai-companion-oauth-title"><?php echo esc_html__( 'Review connection request', 'aculect-ai-companion' ); ?></h1>
 			<p class="aculect-ai-companion-oauth-copy">
-				<?php echo esc_html( $client->getName() ); ?> <?php echo esc_html__( 'wants to connect to this WordPress site through Aculect AI Companion.', 'aculect-ai-companion' ); ?>
+				<?php echo esc_html( $assistant ); ?> <?php echo esc_html__( 'is requesting permission to connect to your WordPress site through Aculect AI Companion.', 'aculect-ai-companion' ); ?>
 			</p>
-			<dl class="aculect-ai-companion-oauth-details">
-				<div class="aculect-ai-companion-oauth-detail"><dt><?php echo esc_html__( 'Site', 'aculect-ai-companion' ); ?></dt><dd><?php echo esc_html( $site_name ); ?></dd></div>
-				<div class="aculect-ai-companion-oauth-detail"><dt><?php echo esc_html__( 'WordPress User', 'aculect-ai-companion' ); ?></dt><dd><?php echo esc_html( $current_user->display_name ); ?></dd></div>
-				<div class="aculect-ai-companion-oauth-detail"><dt><?php echo esc_html__( 'Allowed actions', 'aculect-ai-companion' ); ?></dt><dd><?php echo esc_html( $actions ); ?></dd></div>
-				<div class="aculect-ai-companion-oauth-detail"><dt><?php echo esc_html__( 'Connection URL', 'aculect-ai-companion' ); ?></dt><dd><code><?php echo esc_html( $resource ); ?></code></dd></div>
-			</dl>
+			<div class="aculect-ai-companion-oauth-panels">
+				<section class="aculect-ai-companion-oauth-panel">
+					<h2><?php echo esc_html__( 'Connection details', 'aculect-ai-companion' ); ?></h2>
+					<dl class="aculect-ai-companion-oauth-details">
+						<div class="aculect-ai-companion-oauth-detail"><dt><?php echo esc_html__( 'Assistant', 'aculect-ai-companion' ); ?></dt><dd><?php echo esc_html( $assistant ); ?></dd></div>
+						<div class="aculect-ai-companion-oauth-detail"><dt><?php echo esc_html__( 'Account', 'aculect-ai-companion' ); ?></dt><dd><?php echo esc_html__( 'Detected during authorization', 'aculect-ai-companion' ); ?></dd></div>
+						<div class="aculect-ai-companion-oauth-detail"><dt><?php echo esc_html__( 'Site', 'aculect-ai-companion' ); ?></dt><dd><?php echo esc_html( '' !== $site_host ? $site_host : $site_name ); ?></dd></div>
+						<div class="aculect-ai-companion-oauth-detail"><dt><?php echo esc_html__( 'Connection method', 'aculect-ai-companion' ); ?></dt><dd><?php echo esc_html__( 'Secure OAuth', 'aculect-ai-companion' ); ?></dd></div>
+						<div class="aculect-ai-companion-oauth-detail"><dt><?php echo esc_html__( 'Requested', 'aculect-ai-companion' ); ?></dt><dd><?php echo esc_html__( 'Just now', 'aculect-ai-companion' ); ?></dd></div>
+						<div class="aculect-ai-companion-oauth-detail"><dt><?php echo esc_html__( 'Status', 'aculect-ai-companion' ); ?></dt><dd><span class="aculect-ai-companion-oauth-status"><?php echo esc_html__( 'Waiting for approval', 'aculect-ai-companion' ); ?></span></dd></div>
+					</dl>
+					<p class="aculect-ai-companion-oauth-notice"><?php echo esc_html__( 'Aculect AI Companion authorizes this connection through WordPress and respects this user\'s permissions.', 'aculect-ai-companion' ); ?></p>
+				</section>
+			</div>
 		<form class="aculect-ai-companion-oauth-actions" method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 			<input type="hidden" name="action" value="aculect_ai_companion_oauth_consent">
 			<?php foreach ( $this->persisted_params( $params ) as $name => $value ) : ?>
@@ -335,11 +345,36 @@ final class AuthorizationController {
 			<?php endforeach; ?>
 			<?php wp_nonce_field( self::NONCE_ACTION ); ?>
 			<button class="aculect-ai-companion-oauth-button aculect-ai-companion-oauth-button--secondary" type="submit" name="decision" value="deny"><?php echo esc_html__( 'Deny', 'aculect-ai-companion' ); ?></button>
-			<button class="aculect-ai-companion-oauth-button aculect-ai-companion-oauth-button--primary" type="submit" name="decision" value="approve"><?php echo esc_html__( 'Approve', 'aculect-ai-companion' ); ?></button>
+			<button class="aculect-ai-companion-oauth-button aculect-ai-companion-oauth-button--primary" type="submit" name="decision" value="approve"><?php echo esc_html__( 'Approve connection', 'aculect-ai-companion' ); ?></button>
 		</form>
 	</div>
 </div>
 		<?php
+	}
+
+	/**
+	 * Return a user-facing assistant label for consent screens.
+	 *
+	 * @param ClientEntity $client Registered OAuth client.
+	 */
+	private function client_label( ClientEntity $client ): string {
+		$labels = array(
+			'chatgpt' => 'ChatGPT',
+			'claude'  => 'Claude',
+			'codex'   => 'Codex',
+			'cursor'  => 'Cursor',
+			'gemini'  => 'Gemini',
+			'mcp'     => __( 'AI assistant', 'aculect-ai-companion' ),
+		);
+
+		$provider = sanitize_key( $client->getProvider() );
+		if ( isset( $labels[ $provider ] ) ) {
+			return (string) $labels[ $provider ];
+		}
+
+		$name = trim( (string) $client->getName() );
+
+		return '' !== $name ? $name : __( 'AI assistant', 'aculect-ai-companion' );
 	}
 
 	/**

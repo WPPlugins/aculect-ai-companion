@@ -2,17 +2,17 @@
 Contributors: mehul0810
 Tags: ai, mcp, chatgpt, claude, content
 Requires at least: 6.5
-Tested up to: 6.9
+Tested up to: 7.0
 Requires PHP: 8.2
-Stable tag: 0.5.3
+Stable tag: 0.6.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Use ChatGPT, Claude, Codex, and other MCP AI assistants to manage WordPress content, media, comments, and site workflows.
+Use ChatGPT, Claude, Codex, Cursor, Gemini, and other MCP AI assistants to manage WordPress content, media, comments, and site workflows.
 
 == Description ==
 
-Aculect AI Companion is a secure MCP connector for WordPress. It lets approved AI assistants such as ChatGPT, Claude, Codex, and OpenAI-compatible tools work with your WordPress content, media, comments, and site information through permission-aware workflows.
+Aculect AI Companion is a secure MCP connector for WordPress. It lets approved AI assistants such as ChatGPT, Claude, Codex, Cursor, Gemini, and OpenAI-compatible tools work with your WordPress content, media, comments, and site information through permission-aware workflows.
 
 Instead of switching between WordPress admin screens, you can ask your AI assistant in plain English to draft a post, update a page, review comments, upload media, inspect safe site details, or prepare long-form content using WordPress blocks.
 
@@ -24,10 +24,11 @@ MCP stands for Model Context Protocol. In Aculect AI Companion, MCP gives suppor
 
 = Why use Aculect AI Companion? =
 
-* Connect WordPress to ChatGPT, Claude, Codex, and OpenAI-compatible MCP clients
+* Connect WordPress to ChatGPT, Claude, Codex, Cursor, Gemini, and OpenAI-compatible MCP clients
 * Create, update, and organize WordPress content through controlled AI workflows
 * Work with posts, pages, custom post types, categories, tags, comments, and media
 * Use block-aware content workflows instead of raw custom HTML
+* Inspect Site Editor and admin menu surfaces before planning theme or settings work
 * Review AI activity with sanitized audit logs
 * Control access globally, by connection, by role, and by WordPress user permissions
 * Use diagnostics to verify OAuth, MCP, endpoint, and environment readiness
@@ -61,6 +62,10 @@ Aculect AI Companion includes setup guidance for popular AI assistants and MCP c
 * Claude app, Claude Desktop, Claude Cowork, and Claude mobile
 * Claude Code
 * Claude API integrations that support remote connectors
+* Codex custom MCP and config.toml setups
+* Cursor Agent through global or project mcp.json
+* Gemini CLI and Gemini Code Assist agent mode
+* Standards-compatible remote MCP clients
 
 Your AI tool must be able to reach your WordPress site over HTTPS to complete OAuth approval and send MCP requests.
 
@@ -130,6 +135,8 @@ The external service that receives this data is the AI assistant selected and co
 
 * ChatGPT by OpenAI: https://chatgpt.com/, terms at https://openai.com/policies/terms-of-use/, and privacy policy at https://openai.com/policies/row-privacy-policy/
 * Claude by Anthropic: https://claude.ai/, terms at https://www.anthropic.com/legal/consumer-terms, and privacy policy at https://www.anthropic.com/legal/privacy
+* Cursor by Anysphere: https://cursor.com/, terms at https://cursor.com/terms-of-service, and privacy policy at https://cursor.com/privacy
+* Gemini by Google: https://gemini.google.com/, terms at https://policies.google.com/terms, and privacy policy at https://policies.google.com/privacy
 
 Administrators should review the terms and privacy policy for the AI assistant they connect. Aculect AI Companion controls the WordPress-side approval and permissions checks; it does not control how a connected external assistant processes data after the administrator authorizes access.
 
@@ -152,7 +159,7 @@ No. Aculect AI Companion does not send site data on activation or admin page loa
 
 = What is Aculect AI Companion used for? =
 
-Aculect AI Companion is used to connect WordPress with AI assistants through MCP. Site owners can use it to draft and update content, manage comments, upload media, review safe site information, and run controlled WordPress workflows from tools such as ChatGPT, Claude, Codex, and OpenAI-compatible MCP clients.
+Aculect AI Companion is used to connect WordPress with AI assistants through MCP. Site owners can use it to draft and update content, manage comments, upload media, review safe site information, and run controlled WordPress workflows from tools such as ChatGPT, Claude, Codex, Cursor, Gemini, and OpenAI-compatible MCP clients.
 
 = Does Aculect AI Companion give AI assistants direct database access? =
 
@@ -160,7 +167,7 @@ No. Aculect AI Companion exposes structured MCP tools through WordPress. Connect
 
 = Can ChatGPT or Claude create WordPress posts with Aculect AI Companion? =
 
-Yes. After an administrator connects and approves the assistant, ChatGPT, Claude, Codex, or another supported MCP client can create WordPress drafts or update content when the required abilities and WordPress permissions are available.
+Yes. After an administrator connects and approves the assistant, ChatGPT, Claude, Codex, Cursor, Gemini, or another supported MCP client can create WordPress drafts or update content when the required abilities and WordPress permissions are available.
 
 = Can Aculect AI Companion help with long-form WordPress content? =
 
@@ -208,14 +215,14 @@ Yes. Aculect AI Companion can work with supported custom post types and custom t
 
 == Screenshots ==
 
-1. Overview tab showing the 0.5.3 AI Companion experience.
-2. Connect tab with the MCP connection URL and guided setup for ChatGPT, Claude, Codex, and OpenAI.
-3. Connections tab for reviewing connected AI assistants, access levels, pause controls, and disconnect actions.
+1. Overview tab showing the 0.6.0 AI Companion experience.
+2. Connect tab with the MCP connection URL and guided setup for ChatGPT, Claude, Codex, Cursor, Gemini, and OpenAI.
+3. Connections tab for reviewing connected AI assistants, read/write access, pause controls, and disconnect actions.
 4. Abilities tab for controlling global MCP abilities, role policies, and confirmation gates.
 5. Activity tab showing sanitized MCP activity across writes, reads, workflows, blocked calls, and batch jobs.
 6. Learning tab for reviewing assistant feedback and durable Aculect Intelligence suggestions.
 7. Diagnostics tab for checking endpoint, OAuth, MCP, and environment readiness.
-8. Changelog tab with the current 0.5.3 release notes.
+8. Changelog tab with the current 0.6.0 release notes.
 
 == Development ==
 
@@ -243,6 +250,36 @@ Composer dependencies for production releases are installed with:
 `composer install --no-dev --prefer-dist --optimize-autoloader`
 
 == Changelog ==
+
+= 0.6.0 =
+
+* Added a provider registry with setup guidance for ChatGPT, Claude, Codex, Cursor, Gemini, generic MCP clients, and OpenAI-compatible integrations.
+* Added public Dynamic Client Registration auth profiles for better compatibility with clients that do not use client secrets.
+* Added canonical MCP `search` and `fetch` tools for citation-friendly WordPress content retrieval.
+* Added workflow guide discovery so assistants can choose repeatable content, SEO, site audit, and troubleshooting workflows before calling write tools.
+* Added `workflow_route_request` so assistants can classify ambiguous content, SEO, site, internal-link, and capability-discovery requests before choosing tools.
+* Added bounded workflow session tools so long-running content and site workflows can preserve compact progress without relying on ChatGPT, Claude, or Codex saved memory.
+* Added bounded workflow loop tools so assistants can store guidance once and resume item-by-item or in small batches for thin-page cleanup and other collection workflows.
+* Added MCP `resources/list` and `resources/read` support for compact capability, site, content, brand, workflow guide, and approved memory context.
+* Added a site audit workflow for safe site-management readiness checks.
+* Added WordPress Abilities API diagnostics and read-only Aculect Intelligence registrations.
+* Added Site Editor and Admin Menu intelligence so assistants can inspect Appearance > Editor surfaces, admin navigation, and registered settings metadata without file-level changes or raw option access.
+* Added MCP activity learning inspection so repeated disabled-tool, scope, block-validation, and unknown-tool failures can become admin-reviewed learning suggestions.
+* Added MCP metadata fingerprint diagnostics to help detect stale connector tool metadata.
+* Added intelligence index diagnostics for freshness, refresh jobs, and search readiness.
+* Added atomic block validation for direct content create and update tools so invalid block markup and Custom HTML blocks are rejected earlier.
+* Added a `plugin_incident_report` tool that stores local sanitized incident reports and prepares public GitHub issue drafts when the plugin or MCP workflow fails.
+* Improved MCP input schemas and descriptors for stricter ChatGPT, Claude, Codex, Cursor, Gemini, and generic client compatibility.
+* Improved workflow and read-only intelligence availability so first-party workflow/help tools remain available without separate admin ability toggles when OAuth scope allows them.
+* Improved content workflows so assistants infer article, page, landing page, service page, product page, case study, or visual layout mode from the brief and return matching block and pattern plans.
+* Improved content index search with an optional word-count threshold for thin-page discovery.
+* Improved the Connections tab with effective ability counts, policy-aware ability details, and clearer read/write access copy for trusted AI sessions.
+* Improved trusted write handling so admin-trusted connections skip the custom MCP confirmation-token retry after OAuth scope, role policy, pause-state, and WordPress capability checks pass.
+* Improved role ability settings by keeping role-specific policy controls behind the Advanced opt-in.
+* Improved OAuth and connector diagnostics for authorization methods, provider matching, and tool availability blockers.
+* Added layout-aware validation warnings when visual page requests produce paragraph-only block markup.
+* Fixed MCP scheduled post validation so future status rejects missing or past dates before WordPress can normalize the post to published.
+* Fixed duplicate active connection rows by revoking older refreshable sessions when the same assistant provider reconnects for the same WordPress user and resource.
 
 = 0.5.3 =
 
@@ -346,6 +383,10 @@ Composer dependencies for production releases are installed with:
 * Added clearer privacy notes and extra safety checks for testing.
 
 == Upgrade Notice ==
+
+= 0.6.0 =
+
+Adds provider compatibility, canonical search/fetch, workflow routing, workflow sessions, MCP resources, site audit, Site Editor and Admin Menu intelligence, WordPress Abilities diagnostics, trusted connection access controls, stricter MCP schemas, safer scheduling validation, and plugin incident reporting for MCP workflows.
 
 = 0.5.3 =
 
