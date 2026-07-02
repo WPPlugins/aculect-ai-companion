@@ -15,17 +15,18 @@ use Aculect\AICompanion\Connectors\MCP\WordPressAbilitiesDiagnostics;
 final class McpToolManifest {
 
 	private const CLAUDE_SAFE_TOOL_NAME_PATTERN = '/^[a-zA-Z0-9_-]{1,64}$/';
-	private const EXPORT_MAX_DEPTH              = 12;
-	private const EXPORT_MAX_ITEMS              = 300;
-	private const EXPORT_MAX_STRING_LENGTH      = 8000;
 
 	/**
 	 * Return the exact tools/list result payload for the current WordPress user.
 	 *
+	 * @param array<string, mixed> $session Optional active connector session context.
 	 * @return array{tools: list<array<string, mixed>>}
 	 */
-	public function tools_list_payload_for_current_user(): array {
-		return ( new McpController() )->tool_manifest_for_current_user();
+	public function tools_list_payload_for_current_user( array $session = array() ): array {
+		$user_id = $this->current_user_id();
+		$scopes  = $this->session_scopes( $session );
+
+		return ( new McpController() )->tool_manifest_for_user( $user_id, $scopes );
 	}
 
 	/**
@@ -45,45 +46,28 @@ final class McpToolManifest {
 	 */
 	public function export_for_current_user( array $session = array() ): array {
 		$generated_at         = gmdate( 'c' );
-		$payload              = $this->tools_list_payload_for_current_user();
+		$payload              = $this->tools_list_payload_for_current_user( $session );
 		$initialize           = $this->initialize_payload();
-		$operations_manifest  = ( new McpToolAvailability() )->operations_manifest_for_current_user();
+		$scopes               = $this->session_scopes( $session );
+		$operations_manifest  = ( new McpToolAvailability() )->operations_manifest_for_user( $this->current_user_id(), null, $scopes );
 		$wp_abilities_context = ( new WordPressAbilitiesDiagnostics() )->runtime_context();
 
-		$export = array(
-			'generated_at'        => $generated_at,
-			'connection_url'      => Helpers::mcp_resource(),
-			'metadata'            => $this->metadata_context( $payload, $initialize, $generated_at ),
-			'user'                => $this->current_user_context(),
-			'session'             => $this->session_context( $session ),
-			'summary'             => $this->summary( $payload, $initialize ),
-			'ability_policy'      => $this->ability_policy_context(),
-			'operations_manifest' => $operations_manifest,
-			'wordpress_abilities' => $wp_abilities_context,
-			'initialize_payload'  => $initialize,
-			'tools_list_payload'  => $payload,
-			'json_rpc_method'     => 'tools/list',
-			'json_rpc_result_key' => 'result',
+		return array(
+			'generated_at'          => $generated_at,
+			'connection_url'        => Helpers::mcp_resource(),
+			'metadata'              => $this->metadata_context( $payload, $initialize, $generated_at ),
+			'user'                  => $this->current_user_context(),
+			'session'               => $this->session_context( $session ),
+			'summary'               => $this->summary( $payload, $initialize ),
+			'ability_policy'        => $this->ability_policy_context( $session ),
+			'operations_manifest'   => $operations_manifest,
+			'wordpress_abilities'   => $wp_abilities_context,
+			'initialize_payload'    => $initialize,
+			'tools_list_payload'    => $payload,
+			'tools_list_pagination' => $this->pagination_context( $payload ),
+			'json_rpc_method'       => 'tools/list',
+			'json_rpc_result_key'   => 'result',
 		);
-
-		$redacted = 0;
-		$export   = $this->sanitize_export_value( $export, '', 0, $redacted );
-
-		if ( is_array( $export ) ) {
-			$export['support_safety'] = array(
-				'support_safe_by_default'      => true,
-				'secret_values_included'       => false,
-				'raw_request_bodies_included'  => false,
-				'full_content_bodies_included' => false,
-				'redacted_field_count'         => $redacted,
-				'string_value_limit'           => self::EXPORT_MAX_STRING_LENGTH,
-				'list_item_limit'              => self::EXPORT_MAX_ITEMS,
-			);
-
-			return $export;
-		}
-
-		return array();
 	}
 
 	/**
@@ -112,10 +96,11 @@ final class McpToolManifest {
 	/**
 	 * Return role/global ability policy context for the current WordPress user.
 	 *
+	 * @param array<string, mixed> $session Optional active connector session context.
 	 * @return array<string, mixed>
 	 */
-	public function ability_policy_context(): array {
-		return ( new McpToolAvailability() )->ability_policy_for_current_user();
+	public function ability_policy_context( array $session = array() ): array {
+		return ( new McpToolAvailability() )->ability_policy_for_user( $this->current_user_id(), null, $this->session_scopes( $session ) );
 	}
 
 	/**
@@ -291,16 +276,62 @@ final class McpToolManifest {
 	 * @return array<string, mixed>
 	 */
 	private function current_user_context(): array {
-		$user_id = function_exists( 'get_current_user_id' ) ? get_current_user_id() : 0;
+		$user_id = $this->current_user_id();
 		$user    = function_exists( 'get_user_by' ) ? get_user_by( 'id', $user_id ) : false;
-
-		$roles = is_object( $user ) && property_exists( $user, 'roles' )
-			? array_values( array_map( 'strval', (array) $user->roles ) )
-			: array();
 
 		return array(
 			'id'    => $user_id,
-			'roles' => $roles,
+			'roles' => is_object( $user ) ? array_values( array_map( 'strval', (array) $user->roles ) ) : array(),
+		);
+	}
+
+	/**
+	 * Return the current WordPress user ID.
+	 */
+	private function current_user_id(): int {
+		return function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+	}
+
+	/**
+	 * Return active session scopes for MCP discovery diagnostics.
+	 *
+	 * @param array<string, mixed> $session Active connector session context.
+	 * @return list<string>|null
+	 */
+	private function session_scopes( array $session ): ?array {
+		if ( ! is_array( $session['scopes'] ?? null ) ) {
+			return null;
+		}
+
+		return array_values(
+			array_unique(
+				array_filter(
+					array_map( 'strval', $session['scopes'] ),
+					static fn ( string $scope ): bool => '' !== $scope
+				)
+			)
+		);
+	}
+
+	/**
+	 * Return support-safe pagination details for the aggregated tools/list export.
+	 *
+	 * @param array<string, mixed> $payload MCP tools/list aggregate payload.
+	 * @return array<string, int|bool|string>
+	 */
+	private function pagination_context( array $payload ): array {
+		$tools      = isset( $payload['tools'] ) && is_array( $payload['tools'] ) ? $payload['tools'] : array();
+		$page_size  = McpController::tools_page_size();
+		$tool_count = count( $tools );
+		$page_count = $page_size > 0 ? (int) ceil( $tool_count / $page_size ) : 0;
+
+		return array(
+			'mode'            => 'cursor',
+			'page_size'       => $page_size,
+			'total_tools'     => $tool_count,
+			'estimated_pages' => $page_count,
+			'paginated'       => $tool_count > $page_size,
+			'export_shape'    => 'aggregated_all_pages',
 		);
 	}
 
@@ -327,141 +358,6 @@ final class McpToolManifest {
 			'access_level'             => sanitize_key( (string) ( $session['access_level'] ?? '' ) ),
 			'write_permission_enabled' => true === ( $session['write_permission_enabled'] ?? false ),
 		);
-	}
-
-	/**
-	 * Remove secret-bearing fields from the final support export.
-	 *
-	 * This is a defense-in-depth pass after the intentionally allowlisted
-	 * session context. It protects future payload additions without stripping
-	 * normal MCP schema metadata such as securitySchemes.
-	 *
-	 * @param mixed  $value          Export value.
-	 * @param string $key            Current array key.
-	 * @param int    $depth          Current recursion depth.
-	 * @param int    $redacted_count Number of redacted fields.
-	 * @return mixed
-	 */
-	private function sanitize_export_value( mixed $value, string $key, int $depth, int &$redacted_count ): mixed {
-		if ( $this->is_sensitive_export_key( $key ) ) {
-			++$redacted_count;
-			return '[redacted]';
-		}
-
-		if ( $depth >= self::EXPORT_MAX_DEPTH ) {
-			return '[max-depth]';
-		}
-
-		if ( is_array( $value ) ) {
-			$output = array();
-			$count  = 0;
-
-			foreach ( $value as $item_key => $item ) {
-				if ( $count >= self::EXPORT_MAX_ITEMS ) {
-					$output['truncated'] = true;
-					break;
-				}
-
-				$item_key_string     = is_int( $item_key ) ? '' : (string) $item_key;
-				$output[ $item_key ] = $this->sanitize_export_value( $item, $item_key_string, $depth + 1, $redacted_count );
-				++$count;
-			}
-
-			return $output;
-		}
-
-		if ( is_scalar( $value ) && $this->is_body_payload_key( $key ) ) {
-			++$redacted_count;
-			return '[redacted]';
-		}
-
-		if ( is_string( $value ) && strlen( $value ) > self::EXPORT_MAX_STRING_LENGTH ) {
-			return substr( $value, 0, self::EXPORT_MAX_STRING_LENGTH ) . '...';
-		}
-
-		return $value;
-	}
-
-	/**
-	 * Determine whether a field name should never appear with its raw value.
-	 *
-	 * @param string $key Export key.
-	 */
-	private function is_sensitive_export_key( string $key ): bool {
-		$key = strtolower( str_replace( array( '-', ' ' ), '_', $key ) );
-
-		if ( '' === $key ) {
-			return false;
-		}
-
-		$exact = array(
-			'_wpnonce',
-			'access_token',
-			'auth_code',
-			'auth_header',
-			'authorization',
-			'authorization_code',
-			'bearer_token',
-			'client_secret',
-			'client_secret_hash',
-			'code_challenge',
-			'code_verifier',
-			'cookie',
-			'encryption_key',
-			'full_body',
-			'full_content',
-			'id_token',
-			'nonce',
-			'oauth_code',
-			'oauth_token',
-			'password',
-			'private_key',
-			'raw',
-			'raw_body',
-			'refresh_token',
-			'request_body',
-			'salt',
-			'secret',
-			'set_cookie',
-			'state',
-			'token',
-		);
-
-		if ( in_array( $key, $exact, true ) ) {
-			return true;
-		}
-
-		$fragments = array(
-			'access_token',
-			'refresh_token',
-			'client_secret',
-			'authorization_code',
-			'encryption_key',
-			'private_key',
-			'request_body',
-			'raw_body',
-			'content_body',
-			'post_content',
-		);
-
-		foreach ( $fragments as $fragment ) {
-			if ( str_contains( $key, $fragment ) ) {
-				return true;
-			}
-		}
-
-		return false;
-	}
-
-	/**
-	 * Determine whether a scalar value is a request/content body payload.
-	 *
-	 * @param string $key Export key.
-	 */
-	private function is_body_payload_key( string $key ): bool {
-		$key = strtolower( str_replace( array( '-', ' ' ), '_', $key ) );
-
-		return in_array( $key, array( 'body', 'content', 'payload', 'request' ), true );
 	}
 
 	/**

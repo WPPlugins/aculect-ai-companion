@@ -509,11 +509,35 @@ final class McpController {
 	 */
 	public function tool_manifest_for_current_user(): array {
 		$user_id = function_exists( 'get_current_user_id' ) ? get_current_user_id() : 0;
-		$modules = ( new McpToolAvailability() )->tool_modules_for_user( (int) $user_id );
+
+		return $this->tool_manifest_for_user( (int) $user_id );
+	}
+
+	/**
+	 * Build the complete, unpaginated tool manifest for one user and scope set.
+	 *
+	 * @param int               $user_id        WordPress user ID.
+	 * @param array<mixed>|null $granted_scopes Granted OAuth scopes, or null when unknown.
+	 * @return array{tools: list<array<string, mixed>>}
+	 */
+	public function tool_manifest_for_user( int $user_id, ?array $granted_scopes = null ): array {
+		$modules = ( new McpToolAvailability() )->tool_modules_for_user( $user_id, null, null, $granted_scopes );
 
 		return array(
 			'tools' => array_values( array_map( array( $this, 'tool_from_module' ), $modules ) ),
 		);
+	}
+
+	/**
+	 * Build one paginated tools/list payload for diagnostics and deterministic smoke tests.
+	 *
+	 * @param int               $user_id        WordPress user ID.
+	 * @param array<mixed>|null $granted_scopes Granted OAuth scopes, or null when unknown.
+	 * @param string            $cursor         Opaque cursor from a previous page.
+	 * @return array{tools: list<array<string, mixed>>, nextCursor?: string}
+	 */
+	public function tools_list_page_for_user( int $user_id, ?array $granted_scopes = null, string $cursor = '' ): array {
+		return $this->tools_list_page( $this->tools_for_user( $user_id, $granted_scopes ), $cursor );
 	}
 
 	/**
@@ -532,6 +556,13 @@ final class McpController {
 	private const TOOLS_PAGE_SIZE = 60;
 
 	/**
+	 * Return the current tools/list page size for diagnostics.
+	 */
+	public static function tools_page_size(): int {
+		return self::TOOLS_PAGE_SIZE;
+	}
+
+	/**
 	 * Build the MCP tools/list payload from internal intelligence and enabled abilities.
 	 *
 	 * Supports MCP cursor pagination so large tool manifests are not
@@ -543,9 +574,31 @@ final class McpController {
 	private function list_tools( string $cursor = '' ): array {
 		$user_id        = function_exists( 'get_current_user_id' ) ? get_current_user_id() : 0;
 		$granted_scopes = array_key_exists( 'scopes', $this->request_auth ) ? (array) $this->request_auth['scopes'] : null;
-		$modules        = ( new McpToolAvailability() )->tool_modules_for_user( (int) $user_id, null, null, $granted_scopes );
-		$tools          = array_values( array_map( array( $this, 'tool_from_module' ), $modules ) );
 
+		return $this->tools_list_page_for_user( (int) $user_id, $granted_scopes, $cursor );
+	}
+
+	/**
+	 * Build all tool descriptors for one user and scope set.
+	 *
+	 * @param int               $user_id        WordPress user ID.
+	 * @param array<mixed>|null $granted_scopes Granted OAuth scopes, or null when unknown.
+	 * @return list<array<string, mixed>>
+	 */
+	private function tools_for_user( int $user_id, ?array $granted_scopes = null ): array {
+		$modules = ( new McpToolAvailability() )->tool_modules_for_user( $user_id, null, null, $granted_scopes );
+
+		return array_values( array_map( array( $this, 'tool_from_module' ), $modules ) );
+	}
+
+	/**
+	 * Return one deterministic page from a complete tools/list descriptor set.
+	 *
+	 * @param list<array<string, mixed>> $tools  Complete tool descriptors.
+	 * @param string                     $cursor Opaque cursor from a previous page.
+	 * @return array{tools: list<array<string, mixed>>, nextCursor?: string}
+	 */
+	private function tools_list_page( array $tools, string $cursor = '' ): array {
 		$offset = $this->tools_cursor_offset( $cursor );
 		$page   = array_slice( $tools, $offset, self::TOOLS_PAGE_SIZE );
 		$result = array( 'tools' => $page );
@@ -810,14 +863,13 @@ final class McpController {
 			$module->id(),
 			array(
 				'site.list_post_types',
-				'site.list_cron_events',
-				'site.get_rewrite_rules',
 				'workflow_guides.list',
 				'content.list_items',
 				'content_search.items',
 				'content_search.chunks',
 				'content_find.related',
 				'content_find.internal_links',
+				'content_audit.internal_links',
 				'memory.list',
 				'taxonomy.list_taxonomies',
 				'taxonomy.list_terms',
@@ -993,7 +1045,6 @@ final class McpController {
 				'items'                    => array( 'type' => 'array' ),
 				'items_to_process'         => array( 'type' => 'array' ),
 				'active_item'              => array( 'type' => 'object' ),
-				'audit_summary'            => array( 'type' => 'object' ),
 				'total'                    => array( 'type' => 'integer' ),
 				'filters'                  => array( 'type' => 'object' ),
 				'insights'                 => array( 'type' => 'array' ),
@@ -1225,8 +1276,9 @@ final class McpController {
 			return 'unknown_tool';
 		}
 
-		$is_policy_managed = ! $registry->is_derived_workflow( $tool ) && ! $registry->is_always_on_read_intelligence( $tool ) && ! $registry->is_always_on_write_intelligence( $tool ) && ! $registry->is_always_on_admin_self_management( $tool );
+		$is_policy_managed = ! $registry->is_derived_workflow( $tool ) && ! $registry->is_always_on_read_intelligence( $tool ) && ! $registry->is_always_on_write_intelligence( $tool );
 		$role_policy       = new RoleAbilitiesPolicy();
+		$availability      = new McpToolAvailability();
 
 		if ( $is_policy_managed && ! $registry->is_enabled( $tool ) ) {
 			return 'tool_disabled';
@@ -1236,17 +1288,23 @@ final class McpController {
 			return 'tool_forbidden_for_role';
 		}
 
-		if ( ! $registry->is_derived_workflow( $tool ) ) {
-			foreach ( $registry->dependency_ids( $tool ) as $dependency_id ) {
-				$is_dependency_policy_managed = ! $registry->is_derived_workflow( $dependency_id ) && ! $registry->is_always_on_read_intelligence( $dependency_id ) && ! $registry->is_always_on_write_intelligence( $dependency_id ) && ! $registry->is_always_on_admin_self_management( $dependency_id );
+		if ( ! $availability->capabilities_available( $tool ) ) {
+			return 'tool_forbidden_by_capability';
+		}
 
-				if ( $is_dependency_policy_managed && ! $registry->is_enabled( $dependency_id ) ) {
-					return 'tool_disabled';
-				}
+		foreach ( $registry->dependency_ids( $tool ) as $dependency_id ) {
+			$is_dependency_policy_managed = ! $registry->is_derived_workflow( $dependency_id ) && ! $registry->is_always_on_read_intelligence( $dependency_id ) && ! $registry->is_always_on_write_intelligence( $dependency_id );
 
-				if ( $is_dependency_policy_managed && ! $role_policy->is_allowed_for_user( $dependency_id, $user_id, $registry ) ) {
-					return 'tool_forbidden_for_role';
-				}
+			if ( $is_dependency_policy_managed && ! $registry->is_enabled( $dependency_id ) ) {
+				return 'tool_disabled';
+			}
+
+			if ( $is_dependency_policy_managed && ! $role_policy->is_allowed_for_user( $dependency_id, $user_id, $registry ) ) {
+				return 'tool_forbidden_for_role';
+			}
+
+			if ( ! $availability->capabilities_available( $dependency_id ) ) {
+				return 'tool_forbidden_by_capability';
 			}
 		}
 

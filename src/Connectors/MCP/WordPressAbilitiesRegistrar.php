@@ -5,15 +5,12 @@ declare(strict_types=1);
 namespace Aculect\AICompanion\Connectors\MCP;
 
 /**
- * Registers first-party intelligence with the WordPress Abilities API.
+ * Registers first-party read-only intelligence with the WordPress Abilities API.
  */
 final class WordPressAbilitiesRegistrar {
 
-	private const CATEGORY              = 'aculect-intelligence';
-	private const NAMESPACE             = 'aculect-ai-companion';
-	private const FIRST_PARTY_WRITE_IDS = array(
-		'plugin.incident.report',
-	);
+	private const CATEGORY  = 'aculect-intelligence';
+	private const NAMESPACE = 'aculect-ai-companion';
 
 	/**
 	 * Cached first-party WordPress Ability names.
@@ -43,20 +40,20 @@ final class WordPressAbilitiesRegistrar {
 			self::CATEGORY,
 			array(
 				'label'       => __( 'Aculect Intelligence', 'aculect-ai-companion' ),
-				'description' => __( 'Site, admin menu, Site Editor, content, brand, block, pattern, search, memory, and incident reporting intelligence exposed by Aculect AI Companion.', 'aculect-ai-companion' ),
+				'description' => __( 'Read-only site, admin menu, Site Editor, content, brand, block, pattern, search, and memory intelligence exposed by Aculect AI Companion.', 'aculect-ai-companion' ),
 			)
 		);
 	}
 
 	/**
-	 * Register Aculect Intelligence abilities.
+	 * Register read-only Aculect Intelligence abilities.
 	 */
 	public function register_abilities(): void {
 		if ( ! function_exists( 'wp_register_ability' ) ) {
 			return;
 		}
 
-		foreach ( $this->first_party_modules() as $module ) {
+		foreach ( $this->read_only_modules() as $module ) {
 			call_user_func( 'wp_register_ability', $this->ability_name( $module ), $this->ability_args( $module ) );
 		}
 	}
@@ -82,17 +79,8 @@ final class WordPressAbilitiesRegistrar {
 	public function module_ability_names(): array {
 		return array_map(
 			fn( AbilityModuleInterface $module ): string => $this->ability_name( $module ),
-			$this->first_party_modules()
+			$this->read_only_modules()
 		);
-	}
-
-	/**
-	 * Check whether an ability name belongs to first-party intelligence.
-	 *
-	 * @param string $name WordPress Ability name.
-	 */
-	public function is_first_party_intelligence( string $name ): bool {
-		return in_array( sanitize_text_field( $name ), $this->ability_names(), true );
 	}
 
 	/**
@@ -101,43 +89,19 @@ final class WordPressAbilitiesRegistrar {
 	 * @param string $name WordPress Ability name.
 	 */
 	public function is_first_party_read_intelligence( string $name ): bool {
-		$name    = sanitize_text_field( $name );
-		$modules = array_flip( $this->module_ability_names() );
-		$module  = $modules[ $name ] ?? '';
-
-		return '' !== $module && ! in_array( $module, self::FIRST_PARTY_WRITE_IDS, true );
+		return in_array( sanitize_text_field( $name ), $this->ability_names(), true );
 	}
 
 	/**
-	 * Return the public WordPress Ability name for a first-party module ID or alias.
-	 *
-	 * @param string $id Internal module ID, MCP tool name, legacy alias, or public ability name.
-	 */
-	public function ability_name_for_id( string $id ): string {
-		$id = sanitize_text_field( $id );
-		if ( str_starts_with( $id, self::NAMESPACE . '/' ) ) {
-			return $id;
-		}
-
-		$module = ( new IntelligenceRegistry() )->module( $id );
-		if ( null === $module ) {
-			return '';
-		}
-
-		$names = $this->module_ability_names();
-		return $names[ $module->id() ] ?? '';
-	}
-
-	/**
-	 * Return intelligence modules that should be mirrored to WordPress Abilities.
+	 * Return read-only intelligence modules that should be mirrored to WordPress Abilities.
 	 *
 	 * @return array<string, AbilityModuleInterface>
 	 */
-	private function first_party_modules(): array {
+	private function read_only_modules(): array {
 		$modules = array();
 
 		foreach ( ( new IntelligenceRegistry() )->modules() as $module ) {
-			if ( $module->is_read_only() || in_array( $module->id(), self::FIRST_PARTY_WRITE_IDS, true ) ) {
+			if ( $module->is_read_only() ) {
 				$modules[ $module->id() ] = $module;
 			}
 		}
@@ -176,14 +140,14 @@ final class WordPressAbilitiesRegistrar {
 			'category'            => self::CATEGORY,
 			'input_schema'        => $module->input_schema(),
 			'output_schema'       => $this->output_schema_for_module( $module ),
-			'execute_callback'    => fn( mixed $input = array() ): array => ( new IntelligenceRegistry() )->execute( $module->id(), is_array( $input ) ? $input : array() ),
+			'execute_callback'    => fn( mixed $input = array() ): array => $module->execute( is_array( $input ) ? $input : array() ),
 			'permission_callback' => $this->permission_callback_for_module( $module ),
 			'meta'                => array(
 				'show_in_rest' => true,
 				'annotations'  => array(
-					'readonly'    => $module->is_read_only(),
+					'readonly'    => true,
 					'destructive' => false,
-					'idempotent'  => $module->is_read_only(),
+					'idempotent'  => true,
 				),
 				'mcp'          => array(
 					'public' => true,
@@ -269,25 +233,6 @@ final class WordPressAbilitiesRegistrar {
 			);
 		}
 
-		if ( 'plugin.incident.report' === $module->id() ) {
-			return $this->object_output_schema(
-				array(
-					'status'            => array( 'type' => 'string' ),
-					'message'           => array( 'type' => 'string' ),
-					'error'             => array( 'type' => 'string' ),
-					'report_id'         => array( 'type' => 'string' ),
-					'correlation_id'    => array( 'type' => 'string' ),
-					'repository'        => array( 'type' => 'string' ),
-					'title'             => array( 'type' => 'string' ),
-					'body'              => array( 'type' => 'string' ),
-					'issue_url'         => array( 'type' => 'string' ),
-					'can_create_direct' => array( 'type' => 'boolean' ),
-					'incident'          => array( 'type' => 'object' ),
-					'next_actions'      => array( 'type' => 'array' ),
-				)
-			);
-		}
-
 		return $this->object_output_schema(
 			array(
 				'type'                 => array( 'type' => 'string' ),
@@ -321,12 +266,11 @@ final class WordPressAbilitiesRegistrar {
 			array(
 				'intelligence.blocks.list_available',
 				'intelligence.patterns.list_available',
-				'site.list_cron_events',
-				'site.get_rewrite_rules',
 				'content_search.items',
 				'content_search.chunks',
 				'content_find.related',
 				'content_find.internal_links',
+				'content_audit.internal_links',
 				'memory.list',
 			),
 			true
