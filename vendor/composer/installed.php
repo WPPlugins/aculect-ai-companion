@@ -1,9 +1,9 @@
 <?php return array(
     'root' => array(
         'name' => 'aculect/ai-companion',
-        'pretty_version' => '0.7.0',
-        'version' => '0.7.0.0',
-        'reference' => '69fe2c74a1c7c45940cccbd2cf0358edf8379a7f',
+        'pretty_version' => '0.7.1',
+        'version' => '0.7.1.0',
+        'reference' => '5b2ae6b63f48919a320df8a55a14742d7a8e1585',
         'type' => 'wordpress-plugin',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -11,9 +11,9 @@
     ),
     'versions' => array(
         'aculect/ai-companion' => array(
-            'pretty_version' => '0.7.0',
-            'version' => '0.7.0.0',
-            'reference' => '69fe2c74a1c7c45940cccbd2cf0358edf8379a7f',
+            'pretty_version' => '0.7.1',
+            'version' => '0.7.1.0',
+            'reference' => '5b2ae6b63f48919a320df8a55a14742d7a8e1585',
             'type' => 'wordpress-plugin',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),
@@ -128,9 +128,9 @@
             ),
         ),
         'phpseclib/phpseclib' => array(
-            'pretty_version' => '3.0.52',
-            'version' => '3.0.52.0',
-            'reference' => '2adaefc83df2ec548558307690f376dd7d4f4fce',
+            'pretty_version' => '3.0.55',
+            'version' => '3.0.55.0',
+            'reference' => 'db9744e6d47e742b1f974e965ad49bdd041105af',
             'type' => 'library',
             'install_path' => __DIR__ . '/../phpseclib/phpseclib',
             'aliases' => array(),
