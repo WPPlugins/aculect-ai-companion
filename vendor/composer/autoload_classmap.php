@@ -198,6 +198,7 @@ return array(
     'Aculect\\AICompanion\\Connectors\\OAuth\\TokenController' => $baseDir . '/src/Connectors/OAuth/TokenController.php',
     'Aculect\\AICompanion\\Connectors\\OAuth\\TokenEndpointAuthMethod' => $baseDir . '/src/Connectors/OAuth/TokenEndpointAuthMethod.php',
     'Aculect\\AICompanion\\Connectors\\OAuth\\TokenValidator' => $baseDir . '/src/Connectors/OAuth/TokenValidator.php',
+    'Aculect\\AICompanion\\Connectors\\OAuth\\ValidatedClientRedirect' => $baseDir . '/src/Connectors/OAuth/ValidatedClientRedirect.php',
     'Aculect\\AICompanion\\Connectors\\Providers\\ChatGPT\\Provider' => $baseDir . '/src/Connectors/Providers/ChatGPT/Provider.php',
     'Aculect\\AICompanion\\Connectors\\Providers\\Claude\\Provider' => $baseDir . '/src/Connectors/Providers/Claude/Provider.php',
     'Aculect\\AICompanion\\Connectors\\Providers\\ClientToolFilterGuidance' => $baseDir . '/src/Connectors/Providers/ClientToolFilterGuidance.php',

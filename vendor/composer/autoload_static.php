@@ -300,6 +300,7 @@ class ComposerStaticInit2e1eca76b3aacb2d5c576275e0788ecb
         'Aculect\\AICompanion\\Connectors\\OAuth\\TokenController' => __DIR__ . '/../..' . '/src/Connectors/OAuth/TokenController.php',
         'Aculect\\AICompanion\\Connectors\\OAuth\\TokenEndpointAuthMethod' => __DIR__ . '/../..' . '/src/Connectors/OAuth/TokenEndpointAuthMethod.php',
         'Aculect\\AICompanion\\Connectors\\OAuth\\TokenValidator' => __DIR__ . '/../..' . '/src/Connectors/OAuth/TokenValidator.php',
+        'Aculect\\AICompanion\\Connectors\\OAuth\\ValidatedClientRedirect' => __DIR__ . '/../..' . '/src/Connectors/OAuth/ValidatedClientRedirect.php',
         'Aculect\\AICompanion\\Connectors\\Providers\\ChatGPT\\Provider' => __DIR__ . '/../..' . '/src/Connectors/Providers/ChatGPT/Provider.php',
         'Aculect\\AICompanion\\Connectors\\Providers\\Claude\\Provider' => __DIR__ . '/../..' . '/src/Connectors/Providers/Claude/Provider.php',
         'Aculect\\AICompanion\\Connectors\\Providers\\ClientToolFilterGuidance' => __DIR__ . '/../..' . '/src/Connectors/Providers/ClientToolFilterGuidance.php',
