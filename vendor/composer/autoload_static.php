@@ -271,6 +271,7 @@ class ComposerStaticInit2e1eca76b3aacb2d5c576275e0788ecb
         'Aculect\\AICompanion\\Connectors\\OAuth\\ClientRegistrationFingerprint' => __DIR__ . '/../..' . '/src/Connectors/OAuth/ClientRegistrationFingerprint.php',
         'Aculect\\AICompanion\\Connectors\\OAuth\\ClientRegistrationResult' => __DIR__ . '/../..' . '/src/Connectors/OAuth/ClientRegistrationResult.php',
         'Aculect\\AICompanion\\Connectors\\OAuth\\ConnectionAccessLevel' => __DIR__ . '/../..' . '/src/Connectors/OAuth/ConnectionAccessLevel.php',
+        'Aculect\\AICompanion\\Connectors\\OAuth\\ConsentClientIdentity' => __DIR__ . '/../..' . '/src/Connectors/OAuth/ConsentClientIdentity.php',
         'Aculect\\AICompanion\\Connectors\\OAuth\\Database\\BoundedPruner' => __DIR__ . '/../..' . '/src/Connectors/OAuth/Database/BoundedPruner.php',
         'Aculect\\AICompanion\\Connectors\\OAuth\\Database\\Installer' => __DIR__ . '/../..' . '/src/Connectors/OAuth/Database/Installer.php',
         'Aculect\\AICompanion\\Connectors\\OAuth\\DiscoveryController' => __DIR__ . '/../..' . '/src/Connectors/OAuth/DiscoveryController.php',

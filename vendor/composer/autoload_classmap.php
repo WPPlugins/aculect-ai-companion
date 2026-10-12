@@ -169,6 +169,7 @@ return array(
     'Aculect\\AICompanion\\Connectors\\OAuth\\ClientRegistrationFingerprint' => $baseDir . '/src/Connectors/OAuth/ClientRegistrationFingerprint.php',
     'Aculect\\AICompanion\\Connectors\\OAuth\\ClientRegistrationResult' => $baseDir . '/src/Connectors/OAuth/ClientRegistrationResult.php',
     'Aculect\\AICompanion\\Connectors\\OAuth\\ConnectionAccessLevel' => $baseDir . '/src/Connectors/OAuth/ConnectionAccessLevel.php',
+    'Aculect\\AICompanion\\Connectors\\OAuth\\ConsentClientIdentity' => $baseDir . '/src/Connectors/OAuth/ConsentClientIdentity.php',
     'Aculect\\AICompanion\\Connectors\\OAuth\\Database\\BoundedPruner' => $baseDir . '/src/Connectors/OAuth/Database/BoundedPruner.php',
     'Aculect\\AICompanion\\Connectors\\OAuth\\Database\\Installer' => $baseDir . '/src/Connectors/OAuth/Database/Installer.php',
     'Aculect\\AICompanion\\Connectors\\OAuth\\DiscoveryController' => $baseDir . '/src/Connectors/OAuth/DiscoveryController.php',
