@@ -1,9 +1,9 @@
 <?php return array(
     'root' => array(
         'name' => 'aculect/ai-companion',
-        'pretty_version' => '0.8.3',
-        'version' => '0.8.3.0',
-        'reference' => 'eb3c770d99f7f5db78c8e1fd981a57e4f9099c26',
+        'pretty_version' => '0.8.4',
+        'version' => '0.8.4.0',
+        'reference' => '8e1aba13ce33306c23aa84ca2a937eda08a6269c',
         'type' => 'wordpress-plugin',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -11,9 +11,9 @@
     ),
     'versions' => array(
         'aculect/ai-companion' => array(
-            'pretty_version' => '0.8.3',
-            'version' => '0.8.3.0',
-            'reference' => 'eb3c770d99f7f5db78c8e1fd981a57e4f9099c26',
+            'pretty_version' => '0.8.4',
+            'version' => '0.8.4.0',
+            'reference' => '8e1aba13ce33306c23aa84ca2a937eda08a6269c',
             'type' => 'wordpress-plugin',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),
@@ -38,9 +38,9 @@
             'dev_requirement' => false,
         ),
         'lcobucci/jwt' => array(
-            'pretty_version' => '5.6.0',
-            'version' => '5.6.0.0',
-            'reference' => 'bb3e9f21e4196e8afc41def81ef649c164bca25e',
+            'pretty_version' => '5.6.2',
+            'version' => '5.6.2.0',
+            'reference' => '5e82acfd2b5944dd9a43c59690fb3dc3563d1c87',
             'type' => 'library',
             'install_path' => __DIR__ . '/../lcobucci/jwt',
             'aliases' => array(),
@@ -128,9 +128,9 @@
             ),
         ),
         'phpseclib/phpseclib' => array(
-            'pretty_version' => '3.0.57',
-            'version' => '3.0.57.0',
-            'reference' => 'd17e0ddaeaf6f22f7e007cbb437d78792fe2a0e4',
+            'pretty_version' => '3.0.60',
+            'version' => '3.0.60.0',
+            'reference' => '569e9eb99acf2dc7240bfbabdae237ea8e60d5b5',
             'type' => 'library',
             'install_path' => __DIR__ . '/../phpseclib/phpseclib',
             'aliases' => array(),
